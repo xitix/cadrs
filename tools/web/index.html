@@ -27,6 +27,15 @@
   #status .downloads a.mine { background: var(--accent); border-color: var(--accent); color: #fff; }
   #status .downloads a:hover { border-color: var(--accent); }
   #status.done { display: none; }
+  /* The embedder's close control (`?host-controls=1` in a frame; see `hostControls` below): a
+     pill on the top bar's row, between the app's own top-left menu and its top-right buttons. */
+  #host-close { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 30;
+    display: none; align-items: center; justify-content: center; width: 32px; height: 32px;
+    padding: 0; border: 1px solid var(--bar); border-radius: 10px; background: var(--bg);
+    color: var(--fg); cursor: pointer; }
+  #host-close.on { display: inline-flex; }
+  #host-close:hover { border-color: var(--accent); color: var(--accent); }
+  #host-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -37,6 +46,11 @@
   <div class="bar"><div class="fill" id="fill"></div></div>
   <div class="note" id="note">The whole app runs in this tab. Your documents stay in this browser.</div>
 </div>
+<button id="host-close" type="button" title="Închide editorul / Close editor"
+        aria-label="Închide editorul / Close editor">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+       stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+</button>
 <script type="module">
   import { openFiles } from "./files.js";
 
@@ -178,8 +192,8 @@
     };
     try {
       const [{ default: init }, module, files] = await Promise.all([
-        import(`./${name}.js`),
-        fetchModule(new URL(`${name}_bg.wasm.gz`, import.meta.url)),
+        import(`./${name}.js?v=20261122`),
+        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261122`, import.meta.url)),
         openFiles(),
       ]);
       // `cadrs_fs` takes the files from here when the app first reads one.
@@ -202,6 +216,27 @@
     // Embedded in another page (the site's), the keys stay that page's until the app is clicked.
     if (window.top === window) document.getElementById("cadrs").focus();
   }
+  // The embedder's chrome: with `?host-controls=1` this page, in a frame, shows a close button
+  // that asks the parent to leave the editor. It is shown only when the page is framed and only
+  // with the flag, and the message goes to the origin of `document.referrer` (the page that
+  // framed us) alone. An embedder whose own pages send `Referrer-Policy: no-referrer` (helmet's
+  // default) sets `referrerpolicy="origin"` on the iframe: the attribute wins, so the referrer is
+  // the parent's origin; with no referrer at all there is no origin to send to and no button.
+  function hostControls() {
+    if (new URLSearchParams(location.search).get("host-controls") !== "1") return;
+    if (window.parent === window) return;
+    let parentOrigin;
+    try { parentOrigin = new URL(document.referrer).origin; } catch { return; }
+    const button = document.getElementById("host-close");
+    if (!parentOrigin || !button) return;
+    button.classList.add("on");
+    button.addEventListener("click", () => {
+      window.parent.postMessage({ protocol: "cadrs.host", version: 1, action: "close" }, parentOrigin);
+    });
+    // The embedder may log it; nothing is expected back.
+    window.parent.postMessage({ protocol: "cadrs.host", version: 1, action: "ready" }, parentOrigin);
+  }
+  hostControls();
   start();
 </script>
 </body>
