@@ -24,7 +24,6 @@ use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::mouse::MouseScrollUnit;
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::{HoverMap, Hovered};
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
@@ -36,7 +35,10 @@ use cadrs_sketch::PlaneRef;
 use cadrs_ui::{FinishAnimations, RenderSurface, Selected, Theme};
 
 use crate::camera::{self, StandardView, Turn, ViewState, ease_in_out, ease_out, ray_square};
+use crate::preferences_ui::LocalPreferences;
 use crate::{ActiveDocument, AppState};
+use cadrs_core::document::OriginAxis;
+use cadrs_core::preferences::{GridStyle, OriginStyle};
 
 pub struct ViewportPlugin;
 
@@ -62,13 +64,13 @@ impl Plugin for ViewportPlugin {
                 PreUpdate,
                 alias_backdrop.after(bevy::picking::PickingSystems::Hover),
             )
-            .init_resource::<GridVisible>()
             .init_resource::<PlanesVisible>()
             .init_resource::<ViewportView>()
             .init_resource::<ArrowHold>()
             .init_resource::<ViewportRect>()
             .init_resource::<DialogInset>()
             .init_resource::<PlaneHighlight>()
+            .init_resource::<OriginAxesWanted>()
             .init_resource::<HoverOverride>()
             .init_resource::<ExtraHighlight>()
             .init_resource::<PickFilterOverride>()
@@ -78,6 +80,7 @@ impl Plugin for ViewportPlugin {
             .init_resource::<ActiveKind>()
             .gizmo_group::<HighlightGizmos>()
             .gizmo_group::<HoverGizmos>()
+            .gizmo_group::<OriginGizmos>()
             .gizmo_group::<EdgeOnGizmos>()
             .add_systems(
                 PostUpdate,
@@ -117,11 +120,14 @@ impl Plugin for ViewportPlugin {
                 Update,
                 (
                     sync_scene_visibility,
+                    sync_origin,
+                    draw_origin_axes,
                     style_planes,
                     draw_plane_edges,
                     sync_grid,
                     fit_grid,
                     sync_plane_rows,
+                    sync_view_hovered_row,
                 )
                     .after(apply_view_to_camera)
                     .run_if(in_state(AppState::Document)),
@@ -185,16 +191,6 @@ impl PlanesVisible {
     pub fn toggle_all(&mut self) {
         let show = !self.any();
         self.0 = [show; 3];
-    }
-}
-
-/// Whether the ground grid (on the Top plane) is shown: on by default.
-#[derive(Resource)]
-pub struct GridVisible(pub bool);
-
-impl Default for GridVisible {
-    fn default() -> Self {
-        Self(true)
     }
 }
 
@@ -517,7 +513,7 @@ impl PlaneKind {
 }
 
 /// Half the side length of a default plane, in mm.
-pub const PLANE_HALF: f32 = 75.0;
+pub const PLANE_HALF: f32 = 50.0;
 
 impl PlaneKind {
     /// The sketch model's name for this plane.
@@ -577,6 +573,8 @@ pub fn plane_label(features: &[cadrs_core::Feature], p: PlaneRef) -> String {
 pub enum Pick {
     Plane(PlaneKind),
     Origin,
+    /// One of the origin's axes, picked as an axis (a revolve's, a circular pattern's: #316).
+    OriginAxis(OriginAxis),
     /// A feature in the feature list (a sketch).
     Feature(FeatureId),
     /// A face of a part.
@@ -604,6 +602,14 @@ impl Pick {
     pub fn part(&self) -> Option<PartId> {
         match *self {
             Pick::Face(f, _) | Pick::Edge(f, _) | Pick::Vertex(f, _) | Pick::Part(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The sketch it is in (a sketch's regions, curves and points).
+    pub fn sketch(&self) -> Option<FeatureId> {
+        match *self {
+            Pick::Region(f, _) | Pick::SketchCurve(f, _) | Pick::SketchPoint(f, _) => Some(f),
             _ => None,
         }
     }
@@ -847,6 +853,10 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 1.5;
     let (config, _) = store.config_mut::<HoverGizmos>();
     config.line.width = 1.5;
+    config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
+    // Over the parts, as the origin's bullseye is.
+    let (config, _) = store.config_mut::<OriginGizmos>();
+    config.line.width = 2.0;
     config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
 }
 
@@ -1332,7 +1342,7 @@ fn viewport_pointer(
     kind: Res<ActiveKind>,
     mut picks: MessageWriter<PickRequest>,
     planes: Res<PlanesVisible>,
-    (parts, sketch, extrude, applied, create, pick_override, eda2d): (
+    (parts, sketch, extrude, applied, create, pick_override, eda2d, selection): (
         Res<crate::parts::PartCache>,
         Option<Res<crate::sketch::SketchSession>>,
         Option<Res<crate::extrude::ExtrudeSession>>,
@@ -1340,6 +1350,7 @@ fn viewport_pointer(
         Option<Res<crate::create_selection::CreateSelection>>,
         Res<PickFilterOverride>,
         Res<crate::eda::Eda2d>,
+        Res<Selection>,
     ),
     (mut focus, q_number, mut grab, zoom_window, time): (
         ResMut<bevy::input_focus::InputFocus>,
@@ -1476,17 +1487,28 @@ fn viewport_pointer(
                         // A click in the viewport: toggle what is under the cursor, or clear.
                         let picked = match (*kind, filter) {
                             (ActiveKind::Assembly, Some(f)) if forced.is_some() => {
-                                crate::parts::pick_scene(&parts, &view.view, rect.offset(pos), f)
+                                crate::parts::pick_scene_selected(
+                                    &parts,
+                                    &view.view,
+                                    rect.offset(pos),
+                                    f,
+                                    &selection.0,
+                                )
                             }
-                            (ActiveKind::PartStudio, Some(f)) => {
-                                crate::parts::pick_scene(&parts, &view.view, rect.offset(pos), f)
-                            }
+                            (ActiveKind::PartStudio, Some(f)) => crate::parts::pick_scene_selected(
+                                &parts,
+                                &view.view,
+                                rect.offset(pos),
+                                f,
+                                &selection.0,
+                            ),
                             // P3B.1: faces, edges and vertices of the instances.
-                            (ActiveKind::Assembly, Some(_)) => crate::parts::pick_scene(
+                            (ActiveKind::Assembly, Some(_)) => crate::parts::pick_scene_selected(
                                 &parts,
                                 &view.view,
                                 rect.offset(pos),
                                 crate::assembly::pick_filter(),
+                                &selection.0,
                             ),
                             _ => None,
                         };
@@ -1579,10 +1601,7 @@ fn viewport_pointer(
             }
             PointerAction::Scroll { unit, y, .. } => {
                 if over && !space_mouse_wheel.suppress_legacy_wheel() {
-                    let lines = match unit {
-                        MouseScrollUnit::Line => y,
-                        MouseScrollUnit::Pixel => y / 40.0,
-                    };
+                    let lines = crate::preferences_ui::wheel_zoom_lines(Some(&prefs), unit, y);
                     view.animation = None;
                     // Walking, the wheel changes the lens (issue #97).
                     if walking.as_deref().is_some_and(|w| w.on) {
@@ -1642,6 +1661,7 @@ pub fn pick_filter(
         use crate::extrude::ExtrudeField;
         let none = PickFilter {
             origin: false,
+            origin_axes: false,
             planes: [false; 3],
             faces: false,
             planar_only: false,
@@ -1690,6 +1710,7 @@ pub fn pick_filter(
             // A revolve axis: a sketch line (or circle), a part edge, a curved face, a mate
             // connector's Z (P3.8).
             ExtrudeField::Axis => PickFilter {
+                origin_axes: true,
                 faces: true,
                 edges: true,
                 sketch_curves: true,
@@ -1837,13 +1858,14 @@ fn view_shortcuts(
     mut planes: ResMut<PlanesVisible>,
     inset: Res<DialogInset>,
     mut commands: Commands,
-    (cache, asm_parts, pcb_scene, eda2d, layout, in_sketch): (
+    (cache, asm_parts, pcb_scene, eda2d, layout, in_sketch, over_nodes): (
         Res<crate::parts::PartCache>,
         Res<crate::assembly::AssemblyParts>,
         Option<Res<crate::pcb::view::PcbScene>>,
         Res<crate::eda::Eda2d>,
         Res<crate::eda::layout_tools::LayoutState>,
         Option<Res<crate::sketch_tools::SketchSelection>>,
+        Option<Res<crate::node_view::PointerOverNodes>>,
     ),
 ) {
     if kind.is_flat() || eda2d.flat() {
@@ -1987,6 +2009,8 @@ fn view_shortcuts(
                     view.animate_to(to);
                 }
             }
+            // Over the node view: F fits its nodes (`crate::node_view`), not the 3D view.
+            KeyCode::KeyF if !shift && over_nodes.as_ref().is_some_and(|o| o.0) => {}
             // A board's layout edited in the view: F flips the selected footprint
             // (`crate::eda::layout_tools`).
             KeyCode::KeyF
@@ -2507,13 +2531,14 @@ fn update_hover(
     session: Option<Res<crate::sketch::SketchSession>>,
     planes: Res<PlanesVisible>,
     hover_override: Res<HoverOverride>,
-    (parts, extrude, applied, create, pick_override, triad): (
+    (parts, extrude, applied, create, pick_override, triad, selection): (
         Res<crate::parts::PartCache>,
         Option<Res<crate::extrude::ExtrudeSession>>,
         Option<Res<crate::applied::AppliedSession>>,
         Option<Res<crate::create_selection::CreateSelection>>,
         Res<PickFilterOverride>,
         Option<Res<crate::assembly::triad::Triad>>,
+        Res<Selection>,
     ),
     (zoom_window, section_arrow, eda2d, fit, asm_parts): (
         Option<Res<crate::view_options::ZoomWindow>>,
@@ -2524,6 +2549,7 @@ fn update_hover(
     ),
     mut last: Local<Option<(Vec2, crate::parts::PickFilter, Option<Pick>)>>,
     box_select: Option<Res<crate::assembly::box_select::AssemblyBox>>,
+    mut axes_wanted: ResMut<OriginAxesWanted>,
 ) {
     // A box drag only updates its rectangle. Avoid picking and rebuilding hover tints for
     // every part the pointer crosses; normal hover resumes once the drag ends.
@@ -2544,6 +2570,9 @@ fn update_hover(
         create.as_deref(),
     ));
     let picking = filter.is_some();
+    axes_wanted.set_if_neq(OriginAxesWanted(
+        *kind == ActiveKind::PartStudio && filter.is_some_and(|f| f.origin_axes),
+    ));
     // Zoom to window's box and the section plane's arrow own the pointer: nothing under it
     // highlights (P3E.3a).
     // A board's layout edited in the view owns the pointer too, unless Align waits for a pick.
@@ -2585,10 +2614,11 @@ fn update_hover(
             && lf == f
             && !parts.is_changed()
             && !view.is_changed()
+            && !selection.is_changed()
         {
             return picked;
         }
-        let picked = crate::parts::pick_scene(&parts, &view.view, offset, f);
+        let picked = crate::parts::pick_scene_selected(&parts, &view.view, offset, f, &selection.0);
         *last = Some((offset, f, picked));
         picked
     });
@@ -2776,16 +2806,25 @@ impl PlaneEdge for Theme {
     }
 }
 
+/// What the ground grid was last fitted to: its step, fade distance, scheme, focus and style.
+type GridKey = (f32, f32, bool, Vec3, GridStyle);
+
 /// The ground grid's step follows the zoom (1, 2 or 5 times a power of ten mm, lines at least
-/// 18 px apart, [`crate::ground_grid::step_for`]) and it fades out past the view; its quad
+/// 28 px apart, [`crate::ground_grid::step_for`]) and it fades out past the view; its quad
 /// follows the focus. Its colours follow the scheme: in dark, the schematic's faint warm lines
-/// and crosses, its salmon and green for the axes.
+/// and crosses, its salmon and green for the axes. Lines (Preferences › Interface › Grid) draws a
+/// stronger line on every tenth instead of the crosses.
 fn fit_grid(
     view: Res<ViewportView>,
+    prefs: Res<LocalPreferences>,
     q: Query<(&MeshMaterial3d<GroundGridMaterial>, &mut Transform), With<GroundGrid>>,
     mut materials: ResMut<Assets<GroundGridMaterial>>,
-    mut last: Local<Option<(f32, f32, bool, Vec3)>>,
+    mut last: Local<Option<GridKey>>,
 ) {
+    let style = prefs.0.grid;
+    if style == GridStyle::Off {
+        return;
+    }
     let v = &view.view;
     let step = crate::ground_grid::step_for(v.scale);
     // Fades linearly from the eye: about 70 % at the focus, gone a few view sizes beyond it.
@@ -2795,7 +2834,7 @@ fn fit_grid(
         crate::camera::camera_distance(v.scale) / 0.3
     };
     let dark = cadrs_ui::dark_in_force();
-    let key = (step, fade, dark, v.focus);
+    let key = (step, fade, dark, v.focus, style);
     if *last == Some(key) {
         return;
     }
@@ -2830,7 +2869,12 @@ fn fit_grid(
             crate::ground_grid::CROSS_ARM,
         ),
         // Seen edge-on, far away, the lines would crowd into a hatch: they fade first.
-        fade: Vec4::new(2.0, 0.0, 0.0, 0.0),
+        fade: Vec4::new(
+            2.0,
+            if style == GridStyle::Lines { 1.0 } else { 0.0 },
+            crate::ground_grid::MAJOR_EVERY,
+            0.0,
+        ),
     };
     for (m, mut t) in q {
         if let Some(mut m) = materials.get_mut(&m.0)
@@ -2847,13 +2891,136 @@ fn fit_grid(
     }
 }
 
-fn sync_grid(grid: Res<GridVisible>, mut q: Query<&mut Visibility, With<GroundGrid>>) {
+/// The ground grid shows unless Preferences › Interface › Grid is Off.
+fn sync_grid(prefs: Res<LocalPreferences>, mut q: Query<&mut Visibility, With<GroundGrid>>) {
+    let shown = prefs.0.grid != GridStyle::Off;
     for mut v in &mut q {
-        v.set_if_neq(if grid.0 {
+        v.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+/// The origin as Preferences › Interface › Origin says: the bullseye (Dot); the axes alone,
+/// with the bullseye while the origin is hovered or selected (Axes); or nothing (Hidden, also
+/// not picked in the view: [`crate::parts::PartCache::origin_hidden`]).
+fn sync_origin(
+    prefs: Res<LocalPreferences>,
+    highlight: Res<PlaneHighlight>,
+    selection: Res<Selection>,
+    mut cache: ResMut<crate::parts::PartCache>,
+    mut q: Query<&mut Visibility, With<OriginMarker>>,
+) {
+    let style = prefs.0.origin;
+    let marked = highlight.is_hovered(Pick::Origin) || selection.contains(Pick::Origin);
+    let shown = match style {
+        OriginStyle::Hidden => false,
+        OriginStyle::Dot => true,
+        OriginStyle::Axes => marked,
+    };
+    let vis = if shown {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut q {
+        v.set_if_neq(vis);
+    }
+    let hidden = style == OriginStyle::Hidden;
+    if cache.origin_hidden != hidden {
+        cache.origin_hidden = hidden;
+    }
+}
+
+/// The origin's axes (Preferences › Interface › Origin › Axes).
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct OriginGizmos;
+
+/// How long the origin's axes are drawn, in pixels (the same at any zoom, like the bullseye).
+pub const ORIGIN_AXIS_PX: f32 = 44.0;
+
+/// How near (logical px) the pointer must be to an origin axis to pick it.
+const ORIGIN_AXIS_PICK_PX: f32 = 5.0;
+
+/// The name of one of the origin's axes ("X axis"), as a selection field shows it.
+pub fn origin_axis_name(axis: OriginAxis) -> String {
+    tr(match axis {
+        OriginAxis::X => "shell-doc-origin-x-axis",
+        OriginAxis::Y => "shell-doc-origin-y-axis",
+        OriginAxis::Z => "shell-doc-origin-z-axis",
+    })
+}
+
+/// The end of an origin axis as drawn: [`ORIGIN_AXIS_PX`] from the origin on screen.
+pub fn origin_axis_end(view: &ViewState, axis: OriginAxis) -> Vec3 {
+    let [x, y, z] = axis.dir();
+    let len = ORIGIN_AXIS_PX * view.scale / view.magnification(Vec3::ZERO);
+    Vec3::new(x as f32, y as f32, z as f32) * len
+}
+
+/// The origin axis under a screen offset, if the pointer is on one as drawn (past the bullseye,
+/// which picks the origin itself).
+pub fn pick_origin_axis(view: &ViewState, offset: Vec2) -> Option<OriginAxis> {
+    let o = view.project(Vec3::ZERO);
+    OriginAxis::ALL
+        .into_iter()
+        .filter_map(|axis| {
+            let e = view.project(origin_axis_end(view, axis));
+            let d = e - o;
+            let len2 = d.length_squared();
+            // An axis seen end-on is a dot: the origin's.
+            if len2 < 16.0 {
+                return None;
+            }
+            let t = ((offset - o).dot(d) / len2).clamp(0.0, 1.0);
+            let dist = offset.distance(o + d * t);
+            (t * len2.sqrt() > 6.0 && dist <= ORIGIN_AXIS_PICK_PX).then_some((dist, axis))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, axis)| axis)
+}
+
+/// Whether the active field takes an axis (#316): then the origin's axes are drawn and picked
+/// whatever the origin's style. Kept up to date by [`update_hover`].
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OriginAxesWanted(pub bool);
+
+/// Origin › Axes: X, Y and Z from the origin in red, green and blue, a fixed length on screen.
+/// Also while a field takes an axis (#316), and an axis hovered or selected as one: in the
+/// highlight or selection colour.
+#[allow(clippy::too_many_arguments)]
+fn draw_origin_axes(
+    prefs: Res<LocalPreferences>,
+    view: Res<ViewportView>,
+    kind: Res<ActiveKind>,
+    wanted: Res<OriginAxesWanted>,
+    highlight: Res<PlaneHighlight>,
+    selection: Res<Selection>,
+    theme: Res<Theme>,
+    mut gizmos: Gizmos<OriginGizmos>,
+) {
+    if kind.is_flat() {
+        return;
+    }
+    let all = prefs.0.origin == OriginStyle::Axes || wanted.0;
+    for (axis, color) in [
+        (OriginAxis::X, Color::srgb_u8(0xe5, 0x48, 0x4d)),
+        (OriginAxis::Y, Color::srgb_u8(0x30, 0xa4, 0x6c)),
+        (OriginAxis::Z, Color::srgb_u8(0x3e, 0x63, 0xdd)),
+    ] {
+        let pick = Pick::OriginAxis(axis);
+        let color = if highlight.is_hovered(pick) {
+            theme.highlight
+        } else if selection.contains(pick) {
+            theme.selection_3d
+        } else if all {
+            color
+        } else {
+            continue;
+        };
+        gizmos.line(Vec3::ZERO, origin_axis_end(&view.view, axis), color);
     }
 }
 
@@ -2863,6 +3030,7 @@ fn sync_plane_rows(
     selection: Res<Selection>,
     kind: Res<ActiveKind>,
     planes: Res<PlanesVisible>,
+    prefs: Res<LocalPreferences>,
     theme: Res<Theme>,
     mut q: Query<(
         Entity,
@@ -2877,7 +3045,7 @@ fn sync_plane_rows(
     mut commands: Commands,
 ) {
     // Hidden planes (P) grey out their rows, text and icon (`intro-to-sketching/ex1-step1.png`).
-    let hidden_fg = Color::srgb_u8(0xb4, 0xb4, 0xb4);
+    let hidden_fg = crate::feature_list::hidden_fg(&theme);
     for (e, row, has, visuals) in &mut q {
         // In an assembly, an instance's row is highlighted while a face, edge or vertex of it
         // is selected (P3B.1, `intro-to-assemblies/ex1-step5.png`).
@@ -2890,8 +3058,11 @@ fn sync_plane_rows(
         } else if !want && has {
             commands.entity(e).try_remove::<Selected>();
         }
-        let Pick::Plane(k) = row.0 else { continue };
-        let shown = planes.shows(k);
+        let shown = match row.0 {
+            Pick::Plane(k) => planes.shows(k),
+            Pick::Origin => prefs.0.origin != OriginStyle::Hidden,
+            _ => continue,
+        };
         for mut t in &mut q_toggle {
             if t.row == e && t.on != shown {
                 t.on = shown;
@@ -2902,7 +3073,11 @@ fn sync_plane_rows(
             && v.foreground.normal != fg
         {
             v.foreground = cadrs_ui::StateColors::new(fg, fg, fg, theme.disabled_foreground);
-            let icon_fg = if shown { theme.feature_icon } else { hidden_fg };
+            let icon_fg = if shown {
+                theme.feature_icon
+            } else {
+                crate::feature_list::hidden_icon(&theme)
+            };
             for d in children.iter_descendants(e) {
                 // The eye toggle keeps its own colour.
                 if q_eye.contains(d) || q_parent.get(d).is_ok_and(|p| q_eye.contains(p.parent())) {
@@ -2912,6 +3087,50 @@ fn sync_plane_rows(
                     img.color = icon_fg;
                 }
             }
+        }
+    }
+}
+
+/// Marks a feature-list row shown as selected because what its feature made is under the
+/// pointer in the view (its [`cadrs_ui::ForceState`] is ours to take away).
+#[derive(Component)]
+struct ViewHoveredRow;
+
+/// What is under the pointer in the view (a face, an edge, a vertex, a sketch's curve, point or
+/// region, a plane) lights up the row of the feature a double click would edit (the one that
+/// made it, [`feature_of`]), in the selected rows' blue.
+#[allow(clippy::type_complexity)]
+fn sync_view_hovered_row(
+    highlight: Res<PlaneHighlight>,
+    kind: Res<ActiveKind>,
+    doc: Option<Res<crate::ActiveDocument>>,
+    q: Query<(
+        Entity,
+        &crate::document::FeatureRow,
+        Has<ViewHoveredRow>,
+        Has<cadrs_ui::ForceState>,
+    )>,
+    q_new: Query<(), Added<crate::document::FeatureRow>>,
+    mut commands: Commands,
+) {
+    if !highlight.is_changed() && q_new.is_empty() {
+        return;
+    }
+    let target = highlight
+        .viewport
+        .filter(|_| *kind == ActiveKind::PartStudio)
+        .and_then(|p| feature_of(doc.as_ref()?.active_element()?.features(), p));
+    for (e, row, ours, forced) in &q {
+        let want = target == Some(row.0);
+        if want && !forced {
+            commands.entity(e).try_insert((
+                cadrs_ui::ForceState(cadrs_ui::VisualState::Selected),
+                ViewHoveredRow,
+            ));
+        } else if !want && ours {
+            commands
+                .entity(e)
+                .try_remove::<(cadrs_ui::ForceState, ViewHoveredRow)>();
         }
     }
 }
@@ -3713,24 +3932,51 @@ mod tests {
         }
     }
 
+    /// #316: an origin axis is picked along its drawn length, past the bullseye; an axis seen
+    /// end-on isn't.
+    #[test]
+    fn picks_the_origin_axes_as_drawn() {
+        let v = ViewState::default();
+        let o = v.project(Vec3::ZERO);
+        for axis in OriginAxis::ALL {
+            let end = v.project(origin_axis_end(&v, axis));
+            // At most ORIGIN_AXIS_PX long on screen (foreshortened seen at an angle).
+            assert!(end.distance(o) <= ORIGIN_AXIS_PX + 0.5, "{axis:?}");
+            let mid = o.lerp(end, 0.6);
+            assert_eq!(pick_origin_axis(&v, mid), Some(axis));
+            // A few pixels off it still, not beyond.
+            let side = (end - o).perp().normalize();
+            assert_eq!(pick_origin_axis(&v, mid + side * 3.0), Some(axis));
+            assert_eq!(pick_origin_axis(&v, mid + side * 12.0), None);
+        }
+        // The bullseye is the origin's.
+        assert_eq!(pick_origin_axis(&v, o), None);
+        // Seen from the top, Z points at the viewer: only X and Y can be picked.
+        let top = ViewState::standard(StandardView::Top);
+        let o = top.project(Vec3::ZERO);
+        let z = top.project(origin_axis_end(&top, OriginAxis::Z));
+        assert_eq!(pick_origin_axis(&top, o.lerp(z, 0.5)), None);
+        let x = top.project(origin_axis_end(&top, OriginAxis::X));
+        assert_eq!(pick_origin_axis(&top, o.lerp(x, 0.6)), Some(OriginAxis::X));
+    }
+
     #[test]
     fn picks_the_nearest_plane() {
         let v = ViewState::default();
-        assert!(matches!(
-            pick(&v, Vec2::new(-60.0, -120.0)),
-            Some(Pick::Plane(_))
-        ));
+        // The offsets were measured on 150 mm planes: they scale with the planes' size.
+        let at = |x: f32, y: f32| Vec2::new(x, y) * (PLANE_HALF / 75.0);
+        assert!(matches!(pick(&v, at(-60.0, -120.0)), Some(Pick::Plane(_))));
         // Straight above the origin only the vertical planes reach; the Front plane's corner
         // region at the far upper left belongs to the Front plane alone.
         assert_eq!(
-            pick(&v, Vec2::new(-240.0, -290.0)),
+            pick(&v, at(-240.0, -290.0)),
             Some(Pick::Plane(PlaneKind::Front))
         );
         assert_eq!(pick(&v, Vec2::ZERO), Some(Pick::Origin));
         assert_eq!(pick(&v, Vec2::new(2000.0, 0.0)), None);
         // Far left, only the Top plane reaches.
         assert_eq!(
-            pick(&v, Vec2::new(-360.0, 40.0)),
+            pick(&v, at(-360.0, 40.0)),
             Some(Pick::Plane(PlaneKind::Top))
         );
     }
@@ -3802,8 +4048,9 @@ mod tests {
         assert_eq!(PlaneKind::Top.normal(), Vec3::Z);
         assert_eq!(PlaneKind::Front.normal(), -Vec3::Y);
         assert_eq!(PlaneKind::Right.normal(), Vec3::X);
-        assert_eq!(PlaneKind::Front.label_corner(), Vec3::new(-75.0, 0.0, 75.0));
-        assert_eq!(PlaneKind::Right.label_corner(), Vec3::new(0.0, -75.0, 75.0));
-        assert_eq!(PlaneKind::Top.label_corner(), Vec3::new(-75.0, 75.0, 0.0));
+        let h = PLANE_HALF;
+        assert_eq!(PlaneKind::Front.label_corner(), Vec3::new(-h, 0.0, h));
+        assert_eq!(PlaneKind::Right.label_corner(), Vec3::new(0.0, -h, h));
+        assert_eq!(PlaneKind::Top.label_corner(), Vec3::new(-h, h, 0.0));
     }
 }

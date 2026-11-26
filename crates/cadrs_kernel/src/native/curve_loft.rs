@@ -133,10 +133,19 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
     if !secs.iter().any(|s| matches!(s, Sec::Curve(_))) {
         return Err(invalid("Select a curve to loft"));
     }
+    if let Some(flat) = flat_wall(spec, &secs) {
+        return Ok(flat);
+    }
     // The profiles run the same way: with guides, each so that the guides meet it in the order
     // they meet the first (a profile turned half a turn runs the other way round); without, each
     // as its predecessor, ends nearest.
-    if spec.guides.is_empty() {
+    // The guides, each joined into one curve.
+    let gs: Vec<NurbsCurve> = spec
+        .guides
+        .iter()
+        .map(|g| chain_curve(k, g).map(|(c, _)| c))
+        .collect::<Result<_>>()?;
+    if gs.is_empty() {
         let mut prev: Option<NurbsCurve> = None;
         for (s, at) in secs.iter_mut().zip(joints.iter_mut()) {
             let Sec::Curve(c) = s else { continue };
@@ -151,17 +160,14 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             prev = Some(c.clone());
         }
     } else {
-        let gs: Vec<NurbsCurve> = spec
-            .guides
-            .iter()
-            .map(|g| chain_curve(k, g).map(|(c, _)| c))
-            .collect::<Result<_>>()?;
         let mut first: Option<Vec<f64>> = None;
+        let mut prev: Option<NurbsCurve> = None;
         for (s, at) in secs.iter_mut().zip(joints.iter_mut()) {
             let Sec::Curve(c) = s else { continue };
             let us: Vec<f64> = gs.iter().map(|g| meet(g, c).1).collect();
             let Some(f) = &first else {
                 first = Some(us);
+                prev = Some(c.clone());
                 continue;
             };
             let (mut same, mut other) = (0, 0);
@@ -177,10 +183,29 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
                     }
                 }
             }
-            if other > same {
+            // The pairs of guides don't say (one guide, or guides meeting it together): where
+            // they meet it does, a guide meeting the first profile at its start and this one at
+            // its end saying it runs the other way; failing that, ends nearest its predecessor.
+            let reverse = if other != same {
+                other > same
+            } else {
+                let kept: f64 = f.iter().zip(&us).map(|(a, b)| (a - b).abs()).sum();
+                let turned: f64 = f.iter().zip(&us).map(|(a, b)| (a - (1.0 - b)).abs()).sum();
+                if (kept - turned).abs() > 1e-6 {
+                    turned < kept
+                } else {
+                    prev.as_ref().is_some_and(|p| {
+                        let (a0, a1) = (p.point(0.0), p.point(1.0));
+                        let (b0, b1) = (c.point(0.0), c.point(1.0));
+                        (b1 - a0).norm() + (b0 - a1).norm() < (b0 - a0).norm() + (b1 - a1).norm()
+                    })
+                }
+            };
+            if reverse {
                 *c = c.reversed();
                 *at = at.iter().rev().map(|j| 1.0 - j).collect();
             }
+            prev = Some(c.clone());
         }
     }
     // How far the profiles reach from the origin: the scale of the tolerances.
@@ -188,14 +213,14 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
         .iter()
         .flat_map(|s| (0..=8).map(move |i| s.at(i as f64 / 8.0)))
         .fold(0.0_f64, |r, p| r.max(p.coords.norm()))
-        .max(1.0);
+        .max(crate::native::tol::POINT);
 
     // Guides: where each meets each profile (guide and profile parameters).
     let mut guides: Vec<NurbsCurve> = Vec::new();
     let mut sigma: Vec<Vec<f64>> = Vec::new();
     let mut along: Vec<Vec<f64>> = Vec::new();
-    for g in &spec.guides {
-        let (mut c, _) = chain_curve(k, g)?;
+    for g in &gs {
+        let mut c = g.clone();
         let mut s_at = Vec::with_capacity(n);
         let mut u_at = Vec::with_capacity(n);
         for sec in &secs {
@@ -489,6 +514,16 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
         tfield.push(poles);
     }
     let tval = |i: usize, u: f64| -> V3 { ub.eval_vec(&tfield[i], u) };
+    // Profile i's point and its tangent field at u, each (i, u) once: the surface is asked at
+    // every u of a grid in each of its rows.
+    let at_profile: std::cell::RefCell<std::collections::HashMap<(usize, u64), (V3, V3)>> =
+        Default::default();
+    let profile_at = |i: usize, u: f64| -> (V3, V3) {
+        *at_profile
+            .borrow_mut()
+            .entry((i, u.to_bits()))
+            .or_insert_with(|| (secs[i].at(u).coords, tval(i, u)))
+    };
 
     // The interpolation across.
     let across = |u: f64, w: f64| -> P3 {
@@ -503,10 +538,8 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
         let h10 = t3 - 2.0 * t2 + t;
         let h01 = -2.0 * t3 + 3.0 * t2;
         let h11 = t3 - t2;
-        let p = secs[i].at(u).coords * h00
-            + tval(i, u) * (h10 * h)
-            + secs[i + 1].at(u).coords * h01
-            + tval(i + 1, u) * (h11 * h);
+        let ((p0, t0), (p1, t1)) = (profile_at(i, u), profile_at(i + 1, u));
+        let p = p0 * h00 + t0 * (h10 * h) + p1 * h01 + t1 * (h11 * h);
         P3::from(p)
     };
     // Each station's departure from it.
@@ -518,12 +551,20 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             Station::Guide(g) => guides[*g].point(w) - across(u, w),
         }
     };
+    // (The stations' departures at the last w asked: they don't depend on u, and the surface
+    // is asked a row at a time, every u at one w.)
+    let departed: std::cell::RefCell<(f64, Vec<Option<V3>>)> =
+        std::cell::RefCell::new((f64::NAN, vec![None; st.len()]));
     let surface_at = |u: f64, w: f64| -> P3 {
         let mut p = across(u, w);
-        for j in 0..st.len() {
+        let mut memo = departed.borrow_mut();
+        if memo.0.to_bits() != w.to_bits() {
+            *memo = (w, vec![None; st.len()]);
+        }
+        for (j, d) in memo.1.iter_mut().enumerate() {
             let f = psi.value(j, u);
             if f != 0.0 {
-                p += departure(j, w) * f;
+                p += *d.get_or_insert_with(|| departure(j, w)) * f;
             }
         }
         p
@@ -617,6 +658,114 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
         }
     }
     Ok((body, names))
+}
+
+/// The loft of two straight profiles (one of them a point, perhaps) that lie in one plane, with
+/// no guides and no end conditions: the ruled surface between them is that plane, so the sheet is
+/// a flat face of straight edges, a trapezoid or a triangle, exact, where the surface fitted in
+/// general is a B-spline over the same points. `None` for any other loft.
+fn flat_wall(spec: &CurveLoftSpec, secs: &[Sec]) -> Option<(Body, Vec<Vec<u64>>)> {
+    let [first, last] = secs else { return None };
+    let plain = |e: &CurveLoftEnd| e.condition == LoftCondition::Default;
+    if !spec.guides.is_empty() || !plain(&spec.start) || !plain(&spec.end) {
+        return None;
+    }
+    // A profile's ends, where it is one straight curve (every pole on the chord) or a point.
+    let ends = |s: &Sec, pcs: &CurveSection| -> Option<(P3, P3)> {
+        match (s, pcs) {
+            (Sec::Point(p), _) => Some((*p, *p)),
+            (Sec::Curve(c), CurveSection::Wire(w)) if w.len() == 1 => {
+                let (a, z) = (c.point(0.0), c.point(1.0));
+                let d = z - a;
+                let len = d.norm();
+                (len > SAME_POINT
+                    && c.cps.iter().all(|q| {
+                        (P3::new(q.x / q.w, q.y / q.w, q.z / q.w) - a)
+                            .cross(&d)
+                            .norm()
+                            <= tol::REL_POINT * len * len
+                    }))
+                .then_some((a, z))
+            }
+            _ => None,
+        }
+    };
+    let (a0, a1) = ends(first, &spec.sections[0])?;
+    let (mut b0, mut b1) = ends(last, &spec.sections[1])?;
+    // (The second runs as the first, ends nearest, as the general loft has them.)
+    if (b1 - a0).norm() + (b0 - a1).norm() < (b0 - a0).norm() + (b1 - a1).norm() {
+        std::mem::swap(&mut b0, &mut b1);
+    }
+    // The corners in order round the face, a point profile's one corner once.
+    let mut corners = vec![a0];
+    for q in [a1, b1, b0] {
+        if corners.iter().all(|c| (c - q).norm() > SAME_POINT) {
+            corners.push(q);
+        }
+    }
+    if corners.len() < 3 {
+        return None;
+    }
+    // In one plane, turning one way at every corner (the normal as the general loft's: along
+    // the first profile, then across).
+    let m = corners.len();
+    let size = corners.iter().map(|c| (c - a0).norm()).fold(0.0, f64::max);
+    let turn = |i: usize| {
+        (corners[(i + 1) % m] - corners[i]).cross(&(corners[(i + 2) % m] - corners[(i + 1) % m]))
+    };
+    let n = (0..m).map(turn).sum::<V3>();
+    if !(n.norm() > tol::REL_POINT * size * size) {
+        return None;
+    }
+    let n = n.normalize();
+    if corners
+        .iter()
+        .any(|c| (c - a0).dot(&n).abs() > tol::REL_POINT * size)
+        || (0..m).any(|i| turn(i).dot(&n) <= tol::REL_POINT * size * size)
+    {
+        return None;
+    }
+    let surf = Surface::Plane {
+        f: Frame::from_z(a0, n),
+    };
+    let mut b = Body::default();
+    let vs: Vec<usize> = corners.iter().map(|c| b.add_vertex(*c)).collect();
+    let mut lp = Vec::with_capacity(m);
+    for i in 0..m {
+        let (p, q) = (corners[i], corners[(i + 1) % m]);
+        let c = Curve::Line { o: p, d: q - p };
+        let pc = super::pcurve::pcurve(&surf, &c, 0.0, 1.0, None);
+        let edge = b.add_edge(c, 0.0, 1.0, vs[i], vs[(i + 1) % m]);
+        lp.push(Coedge {
+            edge,
+            fwd: true,
+            pc,
+        });
+    }
+    b.faces.push(Face {
+        surf,
+        sense: true,
+        loops: vec![lp],
+    });
+    fix_senses(&mut b, 0..1);
+    b.shells.push(Shell {
+        faces: vec![0],
+        closed: false,
+    });
+    // The sketch curves the face was made from: the profiles'.
+    let mut names: Vec<u64> = Vec::new();
+    for s in &spec.sections {
+        let CurveSection::Wire(pcs) = s else { continue };
+        for pc in pcs {
+            if let PathCurve::Sketch { curve, .. } = pc
+                && let Some(src) = curve.source()
+                && !names.contains(&src)
+            {
+                names.push(src);
+            }
+        }
+    }
+    Some((b, vec![names]))
 }
 
 /// The curves of a profile or guide joined end to end into one non-rational B-spline on
@@ -722,11 +871,14 @@ fn polynomial(c: &NurbsCurve) -> NurbsCurve {
 fn meet(a: &NurbsCurve, b: &NurbsCurve) -> (f64, f64, f64) {
     let ca = Curve::Nurbs(Arc::new(a.clone()));
     let cb = Curve::Nurbs(Arc::new(b.clone()));
+    // (Each curve's samples for its closest points taken once: `Curve::closest` takes them
+    // afresh at every point.)
+    let (sa, sb) = (ca.closest_samples(0.0, 1.0), cb.closest_samples(0.0, 1.0));
     let mut best = (0.0, 0.0, f64::INFINITY);
     for i in 0..=64 {
         let s = i as f64 / 64.0;
         let p = a.point(s);
-        let t = cb.closest(&p, 0.0, 1.0);
+        let t = cb.closest_from(&p, 0.0, 1.0, &sb);
         let d = (b.point(t) - p).norm();
         if d < best.2 {
             best = (s, t, d);
@@ -734,8 +886,8 @@ fn meet(a: &NurbsCurve, b: &NurbsCurve) -> (f64, f64, f64) {
     }
     let (mut s, mut t) = (best.0, best.1);
     for _ in 0..20 {
-        s = ca.closest(&b.point(t), 0.0, 1.0);
-        t = cb.closest(&a.point(s), 0.0, 1.0);
+        s = ca.closest_from(&b.point(t), 0.0, 1.0, &sa);
+        t = cb.closest_from(&a.point(s), 0.0, 1.0, &sb);
     }
     (s, t, (a.point(s) - b.point(t)).norm())
 }
@@ -789,6 +941,9 @@ fn requirements(c: &NurbsCurve, p: usize) -> Vec<(f64, usize)> {
 struct Basis {
     p: usize,
     knots: Vec<f64>,
+    /// The decomposition [`Self::fit`] solves by, made at its first fit: the same for every
+    /// field fitted in the space.
+    fitting: std::cell::OnceCell<nalgebra::SVD<f64, nalgebra::Dyn, nalgebra::Dyn>>,
 }
 
 impl Basis {
@@ -824,7 +979,11 @@ impl Basis {
             knots.extend(std::iter::repeat_n(*k, *m));
         }
         knots.extend(std::iter::repeat_n(1.0, p + 1));
-        Self { p, knots }
+        Self {
+            p,
+            knots,
+            fitting: std::cell::OnceCell::new(),
+        }
     }
 
     fn len(&self) -> usize {
@@ -870,7 +1029,9 @@ impl Basis {
         let n = self.len();
         let m = (8 * n).max(64);
         let ts: Vec<f64> = (0..=m).map(|i| i as f64 / m as f64).collect();
-        let a = self.matrix(&ts);
+        let svd = self
+            .fitting
+            .get_or_init(|| self.matrix(&ts).svd(true, true));
         let mut rhs = DMatrix::zeros(ts.len(), 3);
         for (r, &t) in ts.iter().enumerate() {
             let d = f(t);
@@ -878,8 +1039,7 @@ impl Basis {
                 rhs[(r, c)] = d[c];
             }
         }
-        let sol = a
-            .svd(true, true)
+        let sol = svd
             .solve(&rhs, tol::ROUNDOFF_FINE)
             .unwrap_or_else(|_| DMatrix::zeros(n, 3));
         (0..n)

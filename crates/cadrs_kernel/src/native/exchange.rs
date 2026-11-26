@@ -50,7 +50,7 @@ fn read(format: ExchangeFormat, bytes: &[u8]) -> Result<ReadModel> {
             return Err(failed(&what, format!("part '{}': {why}", p.name)));
         }
     }
-    if std::env::var("CADRS_EXCHANGE_DEBUG").is_ok() {
+    if crate::native::env_flag!("CADRS_EXCHANGE_DEBUG") {
         for w in &m.warnings {
             eprintln!("{} import: {w}", format.label());
         }
@@ -1316,7 +1316,7 @@ mod tests {
             f64::MIN_POSITIVE,
             5e-324,
         ] {
-            let s = crate::native::step::real(x);
+            let s = crate::native::step::real(x).to_string();
             assert!(s.contains('.'), "{x}: {s}");
         }
         let mut k = NativeKernel::new();

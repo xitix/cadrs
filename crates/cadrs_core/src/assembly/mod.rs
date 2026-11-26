@@ -8,7 +8,7 @@
 //! [`connector`]s, and groups), placed by the [`solver`]; **subassembly** instances (P3B.4,
 //! [`InstanceSource::Assembly`], see [`structure`]) and **folders** in both lists
 //! ([`folders`]); P3B.6: the assembly's own [`crate::properties`] and its **Bill of Materials**
-//! ([`bom`]).
+//! ([`bom`]); #278: its definition as a machine for CAM ([`machine`]).
 //!
 //! Every change goes through the commands in [`commands`] (one undo step each).
 //!
@@ -24,6 +24,7 @@ pub mod explode;
 pub mod folders;
 pub mod interference;
 pub mod items;
+pub mod machine;
 pub mod managed_context;
 pub mod mate;
 pub mod positions;
@@ -322,6 +323,11 @@ pub struct Instance {
     /// [`Document::linked`] ([`crate::external`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<crate::external::SourceRef>,
+    /// The configuration of an instance of a configured Part Studio
+    /// ([`crate::configuration`]). Its [`Instance::source`] then names the studio's configured
+    /// copy in [`Document::configured`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<crate::configuration::InstanceConfiguration>,
 }
 
 impl Instance {
@@ -342,6 +348,7 @@ impl Instance {
             follow: None,
             replicate: None,
             link: None,
+            configuration: None,
         }
     }
 
@@ -452,6 +459,10 @@ pub struct Assembly {
     /// Its **Items** (P3B.8, A1.7, [`items`]): BOM-only items with no geometry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<items::Item>,
+    /// The assembly as a machine CAM can drive (#278, [`machine`]): its mounts, axes and
+    /// controller. `None`: an ordinary assembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Box<machine::MachineDef>>,
 }
 
 impl Assembly {
@@ -466,6 +477,7 @@ impl Assembly {
             && self.named_positions.is_empty()
             && self.exploded_views.is_empty()
             && self.items.is_empty()
+            && self.machine.is_none()
     }
 
     pub fn local_connector(
@@ -591,9 +603,12 @@ fn identity(
         }
         _ => inst.source.part(),
     };
-    match inst.link {
-        Some(r) => (r.document_or(doc), r.element, part, kind),
-        None => (doc, inst.source.element(), part, kind),
+    // A configured instance is numbered with its Part Studio's others, whatever the
+    // configuration (its source is the configuration's copy).
+    match (inst.link, &inst.configuration) {
+        (Some(r), _) => (r.document_or(doc), r.element, part, kind),
+        (None, Some(c)) => (doc, c.studio, part, kind),
+        (None, None) => (doc, inst.source.element(), part, kind),
     }
 }
 
@@ -814,7 +829,7 @@ pub fn instance_parts_placed(
             solid: {
                 let solid = match last.remove(&id) {
                     Some((from, pose, s)) if Arc::ptr_eq(&from, &src.solid) && pose == o.pose => s,
-                    _ => Arc::new(transform_solid(&src.solid, &o.pose)),
+                    _ => Arc::new(Solid::placed(&src.solid, &o.pose)),
                 };
                 placed
                     .0

@@ -43,6 +43,7 @@ use cadrs_core::hole::{
 use cadrs_core::{Feature, FeatureKind};
 use cadrs_sketch::units::Quantity;
 use cadrs_ui::i18n::{tr, tr_with};
+use cadrs_ui::node_graph::StaticCopy;
 use cadrs_ui::prelude::*;
 use cadrs_ui::{
     CheckboxChange, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, NumberField,
@@ -140,6 +141,8 @@ pub(crate) enum Role {
     SweepProfile,
     SweepPath,
     LockDirection,
+    /// The faces Lock profile faces keeps the profile at an angle to.
+    LockFaces,
     LoftProfiles,
     /// P3.11: the loft's Start direction and End direction fields.
     LoftStartDirection,
@@ -298,6 +301,30 @@ pub(crate) enum Role {
     ThreadDiameter,
     ThreadCustomPitch,
     ThreadHand,
+    // The Frame (`crate::frame_ui`).
+    FramePath,
+    FrameFamily,
+    FrameSize,
+    FrameSketch,
+    FrameAnchor,
+    FrameAngle,
+    FrameCapThickness,
+    FrameGussetSize,
+    FrameGussetThickness,
+    FrameGussetChamfer,
+    FrameGussetPosition,
+    FrameCorner,
+    FrameCorners,
+    FrameTrim,
+    /// A corner override's treatment and its flip, by its place in the list.
+    FrameOverride(u8),
+    FrameOverrideFlip(u8),
+    FrameOverrideTurn(u8),
+    FrameEndOffset,
+    FrameMembers,
+    FrameTrimPlanes,
+    /// A member override's angle, by its place in the list.
+    FrameMemberAngle(u8),
     // The Gear (`crate::gear_ui`).
     GearFace,
     GearShaft,
@@ -468,6 +495,29 @@ fn items(features: &[Feature], cache: &PartCache, kind: &FeatureKind, role: Role
         }
         _ => crate::advanced_dialog::items(features, cache, kind, role).unwrap_or_default(),
     }
+}
+
+/// Whether three or more members meet at each of a Frame feature's corner overrides (as its
+/// last rebuild found).
+fn frame_many(cache: &PartCache, feature: cadrs_core::FeatureId) -> Vec<bool> {
+    cache
+        .frame_corners
+        .iter()
+        .find(|c| c.feature == feature)
+        .map(|c| c.ends.iter().map(|n| *n >= 3).collect())
+        .unwrap_or_default()
+}
+
+/// What a dialog's rows depend on: the dialog is built again when it changes. The one place it
+/// is worked out, for the dialog as it is built and as it is checked each frame (two that
+/// differ build the dialog again every frame: nothing in it can be clicked).
+fn dialog_layout(kind: &FeatureKind, cache: &PartCache, feature: cadrs_core::FeatureId) -> Layout {
+    let mut layout = layout_of(kind);
+    // A Frame's override rows offer the next pair where three or more members meet.
+    if matches!(kind, FeatureKind::Frame(_)) {
+        layout += &format!(" {:?}", frame_many(cache, feature));
+    }
+    Layout(layout)
 }
 
 fn layout_of(kind: &FeatureKind) -> String {
@@ -763,11 +813,7 @@ fn footer(f: &mut ChildSpawner, t: &Theme, name: &str, show_final: bool) {
     ))
     .entry::<Node>()
     .and_modify(|mut n| n.margin = UiRect::right(Val::Px(4.0)));
-    f.spawn((
-        Name::new(format!("{name}-help")),
-        icon("help-filled", 14.0, Color::srgb_u8(0xa8, 0xa8, 0xa8)),
-        Tooltip::new(tr("common-help")),
-    ));
+    f.spawn(crate::help::help_icon(format!("{name}-help"), name));
 }
 
 pub(crate) fn body_column(b: &mut ChildSpawner, f: impl FnOnce(&mut ChildSpawner)) {
@@ -790,6 +836,54 @@ fn dialog(
     features: &[Feature],
     cache: &PartCache,
 ) -> Option<impl Bundle> {
+    let layout = dialog_layout(&f.kind, cache, f.id);
+    let card = card(
+        theme, f, valid, field, show_final, sections, features, cache,
+    )?;
+    Some((
+        AppliedDialog,
+        layout,
+        DespawnOnExit(AppState::Document),
+        card.build(theme),
+    ))
+}
+
+/// A copy of an applied feature's dialog (a fillet's, a hole's, a pattern's…) with its
+/// parameters, shown for looks (the node view's node of a feature not being edited,
+/// [`crate::node_view`]); `None` for a feature without such a dialog.
+pub(crate) fn static_card(
+    theme: &Theme,
+    el: &cadrs_core::Element,
+    cache: &PartCache,
+    f: &Feature,
+) -> Option<FeatureDialog> {
+    AppliedKind::of(&f.kind)?;
+    let valid = f.is_valid() && !cache.errors.contains_key(&f.id);
+    // No selection field waits for picks; every section shown.
+    card(
+        theme,
+        f,
+        valid,
+        AppliedField::Idle,
+        false,
+        [true; 4],
+        el.features(),
+        cache,
+    )
+}
+
+/// The dialog's card: its title, rows and footer.
+#[allow(clippy::too_many_arguments)]
+fn card(
+    theme: &Theme,
+    f: &Feature,
+    valid: bool,
+    field: AppliedField,
+    show_final: bool,
+    sections: [bool; 4],
+    features: &[Feature],
+    cache: &PartCache,
+) -> Option<FeatureDialog> {
     let tb = theme.clone();
     let tf = theme.clone();
     let kind = f.kind.clone();
@@ -824,6 +918,7 @@ fn dialog(
         Role::SweepProfile,
         Role::SweepPath,
         Role::LockDirection,
+        Role::LockFaces,
         Role::LoftProfiles,
         Role::SplitParts,
         Role::SplitTool,
@@ -869,6 +964,12 @@ fn dialog(
         Role::HelixEntity,
         Role::FillEdges,
         Role::ThreadEdge,
+        Role::FramePath,
+        Role::FrameSketch,
+        Role::FrameCorners,
+        Role::FrameTrim,
+        Role::FrameMembers,
+        Role::FrameTrimPlanes,
         Role::GearFace,
         Role::GearShaft,
         Role::GearMateShaft,
@@ -876,6 +977,23 @@ fn dialog(
     .into_iter()
     .chain(crate::sheetmetal_features_ui::LIST_ROLES)
     .map(|r| (r, items(features, cache, &kind, r)))
+    .chain(
+        // A Frame override's next pair: offered (an item) where three or more members meet.
+        frame_many(cache, f.id)
+            .into_iter()
+            .enumerate()
+            .map(|(i, many)| {
+                let n = i.min(u8::MAX.into()) as u8;
+                (
+                    Role::FrameOverrideTurn(n),
+                    if many {
+                        vec![String::new()]
+                    } else {
+                        Vec::new()
+                    },
+                )
+            }),
+    )
     .collect();
     let items_of = move |r: Role| {
         lists
@@ -886,10 +1004,7 @@ fn dialog(
     };
     // P3I.9's lists.
     let sm9_items = crate::sheetmetal_p3i9_ui::lists(features, cache, &kind);
-    Some((
-        AppliedDialog,
-        Layout(layout_of(&kind)),
-        DespawnOnExit(AppState::Document),
+    Some(
         FeatureDialog::new(format!("{name}-dialog"))
             .title(f.name.clone())
             .valid(valid)
@@ -1595,9 +1710,8 @@ fn dialog(
                     bevy::text::LineBreak::WordBoundary,
                 ));
             })
-            .footer(move |f| footer(f, &tf, name, show_final))
-            .build(theme),
-    ))
+            .footer(move |f| footer(f, &tf, name, show_final)),
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1615,12 +1729,12 @@ pub(crate) fn sync_applied_dialog(
     focus: Res<InputFocus>,
     q_area: Query<Entity, With<ViewportArea>>,
     mut q_dialog: Query<(Entity, &Layout, &mut FeatureDialogState), With<AppliedDialog>>,
-    mut q_lists: Query<(&Role, &mut SelectionListState)>,
-    mut q_numbers: Query<(Entity, &Role, &mut NumberFieldState)>,
-    mut q_selects: Query<(&Role, &mut SelectState)>,
+    mut q_lists: Query<(&Role, &mut SelectionListState), Without<StaticCopy>>,
+    mut q_numbers: Query<(Entity, &Role, &mut NumberFieldState), Without<StaticCopy>>,
+    mut q_selects: Query<(&Role, &mut SelectState), Without<StaticCopy>>,
     q_edit: Query<&cadrs_ui::NumberFieldEdit>,
-    mut q_error: Query<(&mut Text, &mut Node), With<ErrorLine>>,
-    q_final: Query<(Entity, &Role, Has<cadrs_ui::style::Selected>)>,
+    mut q_error: Query<(&mut Text, &mut Node), (With<ErrorLine>, Without<StaticCopy>)>,
+    q_final: Query<(Entity, &Role, Has<cadrs_ui::style::Selected>), Without<StaticCopy>>,
     mut commands: Commands,
 ) {
     let found = session.as_ref().zip(doc.as_ref()).and_then(|(s, d)| {
@@ -1644,7 +1758,7 @@ pub(crate) fn sync_applied_dialog(
     if let Some(d) = xyz.drag.as_ref() {
         kind = d.kind.clone();
     }
-    let layout = Layout(layout_of(&kind));
+    let layout = dialog_layout(&kind, &cache, s.feature);
     match q_dialog.iter().next().map(|(e, l, _)| (e, l.clone())) {
         Some((_, ref l)) if *l == layout => {}
         other => {
@@ -2110,6 +2224,12 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::ThreadPitch => "Pitch",
         Role::ThreadEnd => "End type",
         Role::ThreadHand => "Direction",
+        Role::FrameFamily => "Profile",
+        Role::FrameSize => "Size",
+        Role::FrameAnchor => "Alignment",
+        Role::FrameCorner => "Corners",
+        Role::FrameOverride(_) => "Corner override",
+        Role::FrameGussetPosition => "Gusset position",
         Role::GearType => "Gear type",
         Role::GearStyle => "Tooth line",
         Role::GearHand => "Direction",
@@ -2181,6 +2301,8 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::End if HoleEnd::ALL.get(i) == Some(&HoleEnd::UpToEntity) => {
             Some(AppliedField::HoleUpTo)
         }
+        // A Frame's Custom profile: its sketch's field takes the picks.
+        r @ Role::FrameFamily => crate::frame_ui::field_after_select(r, i),
         // The Transform's type: its first reference field takes the picks.
         Role::TransformType => cadrs_core::transform::TransformType::ALL
             .get(i)
@@ -2640,6 +2762,18 @@ fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
                 }
             });
         }
+        Ok(Role::FrameOverrideTurn(i)) => {
+            let i = *i;
+            change(&mut commands, "Next pair", move |k| {
+                crate::frame_ui::flip(k, Role::FrameOverrideTurn(i))
+            });
+        }
+        Ok(Role::FrameOverrideFlip(i)) => {
+            let i = *i;
+            change(&mut commands, "Flip corner", move |k| {
+                crate::frame_ui::flip(k, Role::FrameOverrideFlip(i))
+            });
+        }
         Ok(Role::PartialFlip) => change(&mut commands, "Flip direction", |k| {
             if let FeatureKind::Fillet(x) = k {
                 x.flip_partial = !x.flip_partial;
@@ -2859,6 +2993,7 @@ pub fn toolbar_kind(name: &str) -> Option<AppliedKind> {
         "fill" => Some(AppliedKind::Fill),
         "thread" => Some(AppliedKind::Thread),
         "gear" => Some(AppliedKind::Gear),
+        "frame" => Some(AppliedKind::Frame),
         "sheet-metal-model" => Some(AppliedKind::SheetMetal),
         n => crate::sheetmetal_tools_ui::SmTool::named(n).map(AppliedKind::SheetMetalTool),
     }

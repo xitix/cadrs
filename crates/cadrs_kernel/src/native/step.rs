@@ -2100,6 +2100,9 @@ struct Model<'a> {
     /// Unit factors by context record.
     units: HashMap<u64, (f64, f64)>,
     styles: Styles,
+    /// How much larger than the file says its lengths are read ([`Model::boost_of`]): 1 but
+    /// for a small model.
+    boost: f64,
 }
 
 impl<'a> Model<'a> {
@@ -2193,8 +2196,61 @@ impl<'a> Model<'a> {
                 }
             }
         }
+        out.0 *= self.boost;
         self.units.insert(ctx, out);
         out
+    }
+
+    /// How much larger a file is read than it says: a power of two that takes a model
+    /// smaller than a boolean's small model ([`super::boolean::SMALL_MODEL`], by its points'
+    /// box in the file's first length unit) to the working size, 1 for any other. The
+    /// reader's join distances are lengths in mm (points 1e-5 apart are one, a p-curve may run
+    /// 5e-4 off its edge): on a part a few microns across they are the part's size, so it is
+    /// built larger and scaled back, as a boolean works on one.
+    fn boost_of(&self) -> f64 {
+        let unit = self
+            .ids("GLOBAL_UNIT_ASSIGNED_CONTEXT")
+            .iter()
+            .find_map(|&ctx| {
+                let units = self
+                    .rec(ctx)?
+                    .part("GLOBAL_UNIT_ASSIGNED_CONTEXT")?
+                    .first()?
+                    .as_list()?;
+                units.iter().filter_map(|u| u.as_ref()).find_map(|u| {
+                    if self.rec(u)?.has("LENGTH_UNIT") {
+                        self.unit_factor(u, 0)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or(1.0);
+        let mut bb = Bbox::empty();
+        for &id in self.ids("CARTESIAN_POINT") {
+            let Some(l) = self
+                .rec(id)
+                .and_then(|r| r.params().get(1))
+                .and_then(|p| p.as_list())
+            else {
+                continue;
+            };
+            let c: Vec<f64> = l.iter().filter_map(|x| x.as_f64()).collect();
+            let g = |k: usize| c.get(k).copied().unwrap_or(0.0);
+            if c.iter().all(|x| x.is_finite()) {
+                bb.add(&P3::new(g(0), g(1), g(2)));
+            }
+        }
+        let size = if bb.is_empty() {
+            0.0
+        } else {
+            bb.diagonal() * unit
+        };
+        if size > 0.0 && size < super::boolean::SMALL_MODEL {
+            (super::boolean::WORKING_SIZE / size).log2().floor().exp2()
+        } else {
+            1.0
+        }
     }
 
     fn rep_units(&mut self, rep: u64) -> (f64, f64) {
@@ -2692,7 +2748,9 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
         f: &f,
         units: HashMap::new(),
         styles: Styles::read(&f),
+        boost: 1.0,
     };
+    m.boost = m.boost_of();
     let mut out = ReadModel::default();
     let mut warnings = Vec::new();
     let mut pds: Vec<u64> = Vec::new();
@@ -2832,6 +2890,19 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
             format!("the file holds no shapes we can read ({})", warnings[0])
         });
     }
+    // A small model was read larger ([`Model::boost_of`]): back to its size.
+    if m.boost != 1.0 {
+        let shrink = Affine {
+            m: nalgebra::Matrix3::identity() / m.boost,
+            t: V3::zeros(),
+        };
+        for p in &mut out.parts {
+            p.body = p.body.transformed(&shrink);
+        }
+        for o in &mut out.occurrences {
+            o.placement.t /= m.boost;
+        }
+    }
     out.warnings = warnings;
     Ok(out)
 }
@@ -2917,29 +2988,177 @@ fn lighter_curve(n: &NurbsCurve) -> Option<NurbsCurve> {
     }
 }
 
+/// A surface of more poles than this is written in fewer digits ([`fewer_digits`]).
+const LIGHT_SURFACE_FROM: usize = 64;
+
+/// A surface of many poles (a swept or fitted face) with each pole's coordinates to a whole
+/// number of steps a hundredth of [`LIGHT_WITHIN`] of its extent, as [`lighter_curve`]'s are:
+/// the nearest power of ten below it, so that a coordinate is written in eleven digits or so
+/// and not seventeen. Such a surface follows what it was fitted to no closer than that
+/// closeness, and its poles are nine tenths of a hobbed gear's file, which is a fifth smaller
+/// for it. Its four corners are kept to the last digit. None for a rational surface or one of
+/// few poles. (Not also through fewer poles, as a curve is: a quintic through an even grid
+/// of a swept sheet's points needs as many as the sheet has, to that closeness.)
+fn fewer_digits(n: &NurbsSurface) -> Option<NurbsSurface> {
+    let (along, across) = (n.cps.len(), n.cps.first()?.len());
+    if along * across <= LIGHT_SURFACE_FROM || n.cps.iter().flatten().any(|h| h.w != 1.0) {
+        return None;
+    }
+    let mut bb = Bbox::empty();
+    for h in n.cps.iter().flatten() {
+        bb.add(&super::nurbs::dehom(h));
+    }
+    let extent = bb.diagonal();
+    if !(extent > 0.0 && extent.is_finite()) {
+        return None;
+    }
+    let scale = 10f64.powf(-(LIGHT_WITHIN * extent / 100.0).log10().floor());
+    let mut out = n.clone();
+    for (a, row) in out.cps.iter_mut().enumerate() {
+        for (b, h) in row.iter_mut().enumerate() {
+            if (a == 0 || a == along - 1) && (b == 0 || b == across - 1) {
+                continue;
+            }
+            for d in 0..3 {
+                h[d] = (h[d] * scale).round() / scale;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// A surface smooth along u through fewer poles that way: each column of its poles is a curve
+/// in u (the surface is those curves weighed by v's basis, which sums to one, so it moves no
+/// farther than they do), refitted by a quintic through sites they share, the sites halved
+/// wherever a column misses by more than [`LIGHT_WITHIN`] of the extent in between. None for
+/// a rational surface, one with a knot repeated in u, or where under a quarter would go.
+fn lighter_along_u(n: &NurbsSurface) -> Option<NurbsSurface> {
+    let (along, across) = (n.cps.len(), n.cps.first()?.len());
+    if along <= 16 || n.cps.iter().flatten().any(|h| h.w != 1.0) {
+        return None;
+    }
+    if n.du < 3
+        || n.ku[n.du + 1..n.ku.len() - n.du - 1]
+            .windows(2)
+            .any(|w| w[1] <= w[0])
+    {
+        return None;
+    }
+    let mut bb = Bbox::empty();
+    for h in n.cps.iter().flatten() {
+        bb.add(&super::nurbs::dehom(h));
+    }
+    let tol = LIGHT_WITHIN * bb.diagonal();
+    if !(tol > 0.0) {
+        return None;
+    }
+    let cols: Vec<NurbsCurve> = (0..across)
+        .map(|b| NurbsCurve {
+            degree: n.du,
+            knots: n.ku.clone(),
+            cps: n.cps.iter().map(|row| row[b]).collect(),
+        })
+        .collect();
+    let ((u0, u1), _) = n.range();
+    let most = along * 3 / 4;
+    let mut sites: Vec<f64> = (0..=8).map(|i| u0 + (u1 - u0) * i as f64 / 8.0).collect();
+    loop {
+        // (Each column fitted on its own, and each stretch between sites checked on its own:
+        // side by side where they are many, see `par`.)
+        let fits: Vec<NurbsCurve> = super::par::map(&cols, |c| {
+            let pts: Vec<P3> = sites.iter().map(|&t| c.point(t)).collect();
+            NurbsCurve::interpolate(&pts, &sites, 5.min(sites.len() - 1), None, None)
+        });
+        let stretches: Vec<(f64, f64)> = sites.windows(2).map(|w| (w[0], w[1])).collect();
+        let split: Vec<bool> = super::par::map(&stretches, |&(a, b)| {
+            (1..8).any(|i| {
+                let t = a + (b - a) * i as f64 / 8.0;
+                cols.iter()
+                    .zip(&fits)
+                    .any(|(c, f)| (c.point(t) - f.point(t)).norm() > tol)
+            })
+        });
+        if !split.iter().any(|x| *x) {
+            let m = fits[0].cps.len();
+            if m > most {
+                return None;
+            }
+            let cps: Vec<Vec<super::nurbs::H>> = (0..m)
+                .map(|a| fits.iter().map(|f| f.cps[a]).collect())
+                .collect();
+            return NurbsSurface::new(
+                fits[0].degree,
+                n.dv,
+                fits[0].knots.clone(),
+                n.kv.clone(),
+                cps,
+            )
+            .ok();
+        }
+        let mut finer = Vec::with_capacity(2 * sites.len());
+        for (i, w) in sites.windows(2).enumerate() {
+            finer.push(w[0]);
+            if split[i] {
+                finer.push(0.5 * (w[0] + w[1]));
+            }
+        }
+        finer.push(u1);
+        if finer.len() + 4 > most {
+            return None;
+        }
+        sites = finer;
+    }
+}
+
+/// A surface with its u and v changed over: the same points, (u, v) for (v, u).
+fn turned(n: &NurbsSurface) -> NurbsSurface {
+    let (along, across) = (n.cps.len(), n.cps.first().map_or(0, |r| r.len()));
+    NurbsSurface {
+        du: n.dv,
+        dv: n.du,
+        ku: n.kv.clone(),
+        kv: n.ku.clone(),
+        cps: (0..across)
+            .map(|b| (0..along).map(|a| n.cps[a][b]).collect())
+            .collect(),
+    }
+}
+
 /// A real in the file's notation: always with a decimal point, shortest round-trip digits. A
 /// non-finite value (which no file can hold; the exporters refuse such bodies) is written as 0.
-pub fn real(x: f64) -> String {
-    if !x.is_finite() {
-        return "0.".into();
-    }
-    if x == 0.0 {
-        return "0.".into();
-    }
-    let a = x.abs();
-    if (1e-4..1e15).contains(&a) {
-        let s = format!("{x}");
-        if s.contains('.') { s } else { s + "." }
-    } else {
-        // `{:e}` of a finite number always has its exponent after an `e`.
-        let s = format!("{x:e}");
-        let (m, e) = s.split_once('e').unwrap_or((s.as_str(), "0"));
-        let m = if m.contains('.') {
-            m.to_string()
+/// It writes itself where it is put (`{}`): no string of its own is made.
+pub fn real(x: f64) -> Real {
+    Real(x)
+}
+
+/// [`real`]'s number, written in the file's notation by its `Display`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Real(f64);
+
+impl std::fmt::Display for Real {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let x = self.0;
+        if !x.is_finite() || x == 0.0 {
+            return f.write_str("0.");
+        }
+        let a = x.abs();
+        if (1e-4..1e15).contains(&a) {
+            // (A whole number is written without a point, any other with one.)
+            if x.fract() == 0.0 {
+                write!(f, "{x}.")
+            } else {
+                write!(f, "{x}")
+            }
         } else {
-            format!("{m}.")
-        };
-        format!("{m}E{e}")
+            // `{:e}` of a finite number always has its exponent after an `e`.
+            let s = format!("{x:e}");
+            let (m, e) = s.split_once('e').unwrap_or((s.as_str(), "0"));
+            if m.contains('.') {
+                write!(f, "{m}E{e}")
+            } else {
+                write!(f, "{m}.E{e}")
+            }
+        }
     }
 }
 
@@ -2992,6 +3211,12 @@ pub fn canonical(s: &Surface) -> Surface {
 /// Whether a face's outward normal agrees with the natural normal of `written` (the face's
 /// surface as written), at the middle of its first real coedge (off any pole).
 pub fn same_sense(b: &Body, f: &Face, written: &Surface) -> bool {
+    // The face's own surface written as it is (a B-spline, an extrusion): the face's own
+    // sense, exactly. (Its normal at one point says nothing sure where the surface folds or
+    // pinches there: a tumbling torus's swept sheets, written with half their senses turned.)
+    if written == &f.surf {
+        return f.sense;
+    }
     let Some(c) = f
         .loops
         .iter()
@@ -3019,14 +3244,14 @@ struct Writer {
 }
 
 impl Writer {
-    fn add(&mut self, s: &str) -> u64 {
+    fn add(&mut self, s: impl std::fmt::Display) -> u64 {
         let id = self.next;
         self.next += 1;
         let _ = writeln!(self.out, "#{id}={s};");
         id
     }
     fn point(&mut self, p: &P3) -> u64 {
-        self.add(&format!(
+        self.add(format_args!(
             "CARTESIAN_POINT('',({},{},{}))",
             real(p.x),
             real(p.y),
@@ -3035,7 +3260,7 @@ impl Writer {
     }
     fn dir(&mut self, d: &V3) -> u64 {
         let d = d.normalize();
-        self.add(&format!(
+        self.add(format_args!(
             "DIRECTION('',({},{},{}))",
             real(d.x),
             real(d.y),
@@ -3047,16 +3272,27 @@ impl Writer {
         let z = z.normalize();
         let x = (x - z * x.dot(&z)).normalize();
         let (p, a, r) = (self.point(o), self.dir(&z), self.dir(&x));
-        self.add(&format!("AXIS2_PLACEMENT_3D('',#{p},#{a},#{r})"))
+        self.add(format_args!("AXIS2_PLACEMENT_3D('',#{p},#{a},#{r})"))
     }
     fn refs(ids: &[u64]) -> String {
-        ids.iter()
-            .map(|i| format!("#{i}"))
-            .collect::<Vec<_>>()
-            .join(",")
+        let mut s = String::with_capacity(8 * ids.len());
+        for (i, id) in ids.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            let _ = write!(s, "#{id}");
+        }
+        s
     }
     fn reals(xs: &[f64]) -> String {
-        xs.iter().map(|x| real(*x)).collect::<Vec<_>>().join(",")
+        let mut s = String::with_capacity(12 * xs.len());
+        for (i, x) in xs.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            let _ = write!(s, "{}", real(*x));
+        }
+        s
     }
     fn ints(xs: &[usize]) -> String {
         xs.iter()
@@ -3078,12 +3314,12 @@ impl Writer {
         let (ms, ks) = (Self::ints(&m), Self::reals(&k));
         if n.is_rational() {
             let w: Vec<f64> = n.cps.iter().map(|h| h.w).collect();
-            self.add(&format!(
+            self.add(format_args!(
                 "(BOUNDED_CURVE() B_SPLINE_CURVE({deg},({cp}),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS(({ms}),({ks}),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({})) REPRESENTATION_ITEM(''))",
                 Self::reals(&w)
             ))
         } else {
-            self.add(&format!("B_SPLINE_CURVE_WITH_KNOTS('',{deg},({cp}),.UNSPECIFIED.,.F.,.F.,({ms}),({ks}),.UNSPECIFIED.)"))
+            self.add(format_args!("B_SPLINE_CURVE_WITH_KNOTS('',{deg},({cp}),.UNSPECIFIED.,.F.,.F.,({ms}),({ks}),.UNSPECIFIED.)"))
         }
     }
 
@@ -3095,6 +3331,18 @@ impl Writer {
             let (a, z) = n.range();
             let (lo, hi) = (t[0].min(t[1]), t[0].max(t[1]));
             let hair = 1e-9 * (z - a);
+            // An end a hair from a knot is cut at the knot: cut beside it, the piece would
+            // start with a span that narrow, which nothing downstream samples well (a reader
+            // stepping along it takes hundreds of steps and gets nowhere).
+            let at_knot = |t: f64| {
+                n.knots
+                    .iter()
+                    .copied()
+                    .filter(|k| (k - t).abs() <= hair)
+                    .min_by(|x, y| (x - t).abs().total_cmp(&(y - t).abs()))
+                    .unwrap_or(t)
+            };
+            let (lo, hi) = (at_knot(lo), at_knot(hi));
             if lo >= a && hi <= z && hi - lo > hair && (lo - a > hair || z - hi > hair) {
                 return self.bspline_curve(&n.restricted(lo, hi));
             }
@@ -3107,12 +3355,12 @@ impl Writer {
             Curve::Line { o, d } => {
                 let p = self.point(&(o + d * t0));
                 let dd = self.dir(d);
-                let v = self.add(&format!("VECTOR('',#{dd},{})", real(d.norm())));
-                self.add(&format!("LINE('',#{p},#{v})"))
+                let v = self.add(format_args!("VECTOR('',#{dd},{})", real(d.norm())));
+                self.add(format_args!("LINE('',#{p},#{v})"))
             }
             Curve::Circle { c, x, y, r } => {
                 let a = self.axis2(c, &x.cross(y), x);
-                self.add(&format!("CIRCLE('',#{a},{})", real(*r)))
+                self.add(format_args!("CIRCLE('',#{a},{})", real(*r)))
             }
             Curve::Ellipse { c, x, y, a, b } => {
                 // The first semi-axis is the major one.
@@ -3122,7 +3370,7 @@ impl Writer {
                     (*y, -*x, *b, *a)
                 };
                 let ax = self.axis2(c, &x2.cross(&y2), &x2);
-                self.add(&format!("ELLIPSE('',#{ax},{},{})", real(a2), real(b2)))
+                self.add(format_args!("ELLIPSE('',#{ax},{},{})", real(a2), real(b2)))
             }
             Curve::Nurbs(n) => self.bspline_curve(n),
         }
@@ -3141,15 +3389,15 @@ impl Writer {
         let id = match &c {
             Surface::Plane { f } => {
                 let a = self.axis2(&f.o, &f.z, &f.x);
-                self.add(&format!("PLANE('',#{a})"))
+                self.add(format_args!("PLANE('',#{a})"))
             }
             Surface::Cylinder { f, r } => {
                 let a = self.axis2(&f.o, &f.z, &f.x);
-                self.add(&format!("CYLINDRICAL_SURFACE('',#{a},{})", real(*r)))
+                self.add(format_args!("CYLINDRICAL_SURFACE('',#{a},{})", real(*r)))
             }
             Surface::Cone { f, r, a } => {
                 let ax = self.axis2(&f.o, &f.z, &f.x);
-                self.add(&format!(
+                self.add(format_args!(
                     "CONICAL_SURFACE('',#{ax},{},{})",
                     real(*r),
                     real(*a)
@@ -3157,11 +3405,11 @@ impl Writer {
             }
             Surface::Sphere { f, r } => {
                 let a = self.axis2(&f.o, &f.z, &f.x);
-                self.add(&format!("SPHERICAL_SURFACE('',#{a},{})", real(*r)))
+                self.add(format_args!("SPHERICAL_SURFACE('',#{a},{})", real(*r)))
             }
             Surface::Torus { f, rmaj, rmin } => {
                 let a = self.axis2(&f.o, &f.z, &f.x);
-                self.add(&format!(
+                self.add(format_args!(
                     "TOROIDAL_SURFACE('',#{a},{},{})",
                     real(*rmaj),
                     real(*rmin)
@@ -3170,14 +3418,14 @@ impl Writer {
             Surface::Revolution { f, m } => {
                 let c = self.curve(m, 0.0);
                 let (p, d) = (self.point(&f.o), self.dir(&f.z));
-                let ax = self.add(&format!("AXIS1_PLACEMENT('',#{p},#{d})"));
-                self.add(&format!("SURFACE_OF_REVOLUTION('',#{c},#{ax})"))
+                let ax = self.add(format_args!("AXIS1_PLACEMENT('',#{p},#{d})"));
+                self.add(format_args!("SURFACE_OF_REVOLUTION('',#{c},#{ax})"))
             }
             Surface::Extrusion { c, d } => {
                 let ci = self.curve(c, 0.0);
                 let dd = self.dir(d);
-                let v = self.add(&format!("VECTOR('',#{dd},{})", real(d.norm())));
-                self.add(&format!("SURFACE_OF_LINEAR_EXTRUSION('',#{ci},#{v})"))
+                let v = self.add(format_args!("VECTOR('',#{dd},{})", real(d.norm())));
+                self.add(format_args!("SURFACE_OF_LINEAR_EXTRUSION('',#{ci},#{v})"))
             }
             Surface::Nurbs(n) => self.bspline_surface(n),
         };
@@ -3188,6 +3436,13 @@ impl Writer {
     }
 
     fn bspline_surface(&mut self, n: &NurbsSurface) -> u64 {
+        // Through fewer poles each way it is smooth, then in fewer digits.
+        let along_u = lighter_along_u(n);
+        let n = along_u.as_ref().unwrap_or(n);
+        let along_v = lighter_along_u(&turned(n)).map(|t| turned(&t));
+        let n = along_v.as_ref().unwrap_or(n);
+        let lighter = fewer_digits(n);
+        let n = lighter.as_ref().unwrap_or(n);
         let rows: Vec<String> = n
             .cps
             .iter()
@@ -3227,12 +3482,12 @@ impl Writer {
                     )
                 })
                 .collect();
-            self.add(&format!(
+            self.add(format_args!(
                 "(BOUNDED_SURFACE() B_SPLINE_SURFACE({du},{dv},({net}),.UNSPECIFIED.,.F.,.F.,.F.) B_SPLINE_SURFACE_WITH_KNOTS({kn},.UNSPECIFIED.) GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(({})) REPRESENTATION_ITEM('') SURFACE())",
                 w.join(",")
             ))
         } else {
-            self.add(&format!("B_SPLINE_SURFACE_WITH_KNOTS('',{du},{dv},({net}),.UNSPECIFIED.,.F.,.F.,.F.,{kn},.UNSPECIFIED.)"))
+            self.add(format_args!("B_SPLINE_SURFACE_WITH_KNOTS('',{du},{dv},({net}),.UNSPECIFIED.,.F.,.F.,.F.,{kn},.UNSPECIFIED.)"))
         }
     }
 
@@ -3254,7 +3509,7 @@ impl Writer {
                 self.point(&b.verts[e.v[0]].p),
                 self.point(&b.verts[e.v[1]].p),
             );
-            items.push(self.add(&format!(
+            items.push(self.add(format_args!(
                 "TRIMMED_CURVE('',#{basis},(#{p0},PARAMETER_VALUE({})),(#{p1},PARAMETER_VALUE({})),.T.,.PARAMETER.)",
                 real(u(e.t[0])),
                 real(u(e.t[1]))
@@ -3266,7 +3521,10 @@ impl Writer {
         if items.is_empty() {
             return Vec::new();
         }
-        vec![self.add(&format!("GEOMETRIC_CURVE_SET('',({}))", Self::refs(&items)))]
+        vec![self.add(format_args!(
+            "GEOMETRIC_CURVE_SET('',({}))",
+            Self::refs(&items)
+        ))]
     }
 
     /// Writes a body's shape items: solids, and free shells as one surface model.
@@ -3290,7 +3548,7 @@ impl Writer {
         for (i, v) in b.verts.iter().enumerate() {
             if used[i] {
                 let p = self.point(&v.p);
-                vid[i] = self.add(&format!("VERTEX_POINT('',#{p})"));
+                vid[i] = self.add(format_args!("VERTEX_POINT('',#{p})"));
             }
         }
         let mut eid = vec![0u64; b.edges.len()];
@@ -3304,7 +3562,7 @@ impl Writer {
                 continue;
             }
             let c = self.edge_curve(&e.curve, e.t);
-            eid[i] = self.add(&format!(
+            eid[i] = self.add(format_args!(
                 "EDGE_CURVE('',#{},#{},#{c},.T.)",
                 vid[e.v[0]], vid[e.v[1]]
             ));
@@ -3338,24 +3596,24 @@ impl Writer {
             } else {
                 "OPEN_SHELL"
             };
-            shell_ids[si] = self.add(&format!("{kind}('',({}))", Self::refs(&faces)));
+            shell_ids[si] = self.add(format_args!("{kind}('',({}))", Self::refs(&faces)));
         }
         let mut solids = Vec::new();
         for s in &b.solids {
             let outer = shell_ids[s.shells[0]];
             if s.shells.len() == 1 {
-                solids.push(self.add(&format!("MANIFOLD_SOLID_BREP('',#{outer})")));
+                solids.push(self.add(format_args!("MANIFOLD_SOLID_BREP('',#{outer})")));
             } else {
                 let vs: Vec<u64> = s.shells[1..]
                     .iter()
                     .map(|&v| {
-                        self.add(&format!(
+                        self.add(format_args!(
                             "ORIENTED_CLOSED_SHELL('',*,#{},.F.)",
                             shell_ids[v]
                         ))
                     })
                     .collect();
-                solids.push(self.add(&format!(
+                solids.push(self.add(format_args!(
                     "BREP_WITH_VOIDS('',#{outer},({}))",
                     Self::refs(&vs)
                 )));
@@ -3367,7 +3625,7 @@ impl Writer {
             .collect();
         let mut sheets = Vec::new();
         if !free.is_empty() {
-            sheets.push(self.add(&format!(
+            sheets.push(self.add(format_args!(
                 "SHELL_BASED_SURFACE_MODEL('',({}))",
                 Self::refs(&free)
             )));
@@ -3384,7 +3642,7 @@ impl Writer {
                 .iter()
                 .filter(|c| !b.edges[c.edge].degenerate)
                 .map(|c| {
-                    self.add(&format!(
+                    self.add(format_args!(
                         "ORIENTED_EDGE('',*,*,#{},{})",
                         eid[c.edge],
                         if c.fwd { ".T." } else { ".F." }
@@ -3394,13 +3652,13 @@ impl Writer {
             if oes.is_empty() {
                 continue;
             }
-            let lp = self.add(&format!("EDGE_LOOP('',({}))", Self::refs(&oes)));
+            let lp = self.add(format_args!("EDGE_LOOP('',({}))", Self::refs(&oes)));
             let kind = if li == 0 {
                 "FACE_OUTER_BOUND"
             } else {
                 "FACE_BOUND"
             };
-            bounds.push(self.add(&format!(
+            bounds.push(self.add(format_args!(
                 "{kind}('',#{lp},{})",
                 if rev { ".F." } else { ".T." }
             )));
@@ -3408,7 +3666,7 @@ impl Writer {
         if bounds.is_empty() && !matches!(f.surf, Surface::Sphere { .. } | Surface::Torus { .. }) {
             return None;
         }
-        Some(self.add(&format!(
+        Some(self.add(format_args!(
             "ADVANCED_FACE('',({}),#{sid},{})",
             Self::refs(&bounds),
             if same ^ rev { ".T." } else { ".F." }
@@ -3484,11 +3742,11 @@ pub fn write_colored(
     );
     s.push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n");
     let app = w.add("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
-    w.add(&format!(
+    w.add(format_args!(
         "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"
     ));
-    let pctx = w.add(&format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
-    let pdctx = w.add(&format!(
+    let pctx = w.add(format_args!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
+    let pdctx = w.add(format_args!(
         "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
     ));
     let mm = w.add("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
@@ -3504,25 +3762,29 @@ pub fn write_colored(
                 .chain(b.edges.iter().map(|e| e.tol))
         })
         .fold(super::topo::TOL_MIN, f64::max);
-    let unc = w.add(&format!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{mm},'distance_accuracy_value','confusion accuracy')", real(tol)));
-    let ctx = w.add(&format!(
+    let unc = w.add(format_args!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{mm},'distance_accuracy_value','confusion accuracy')", real(tol)));
+    let ctx = w.add(format_args!(
         "(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mm},#{rad},#{sr})) REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
     ));
     let origin = |w: &mut Writer| w.axis2(&P3::origin(), &V3::z(), &V3::x());
     // Product records: (product definition, representation, origin placement).
     let product = |w: &mut Writer, pname: &str, items: &[u64], kind: &str, ax: u64| -> (u64, u64) {
         let n = encode_string(pname);
-        let p = w.add(&format!("PRODUCT({n},{n},'',(#{pctx}))"));
-        w.add(&format!(
+        let p = w.add(format_args!("PRODUCT({n},{n},'',(#{pctx}))"));
+        w.add(format_args!(
             "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{p}))"
         ));
-        let pf = w.add(&format!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
-        let pd = w.add(&format!("PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"));
-        let pds = w.add(&format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+        let pf = w.add(format_args!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
+        let pd = w.add(format_args!(
+            "PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"
+        ));
+        let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
         let mut all = vec![ax];
         all.extend_from_slice(items);
-        let rep = w.add(&format!("{kind}({n},({}),#{ctx})", Writer::refs(&all)));
-        w.add(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
+        let rep = w.add(format_args!("{kind}({n},({}),#{ctx})", Writer::refs(&all)));
+        w.add(format_args!(
+            "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"
+        ));
         (pd, rep)
     };
     // Mirrored instances get a mirrored copy of their part.
@@ -3593,11 +3855,11 @@ pub fn write_colored(
                 for (kind, items) in rest {
                     let ax2 = origin(&mut w);
                     let n = encode_string(pname);
-                    let srep = w.add(&format!(
+                    let srep = w.add(format_args!(
                         "{kind}({n},(#{ax2},{}),#{ctx})",
                         Writer::refs(items)
                     ));
-                    w.add(&format!(
+                    w.add(format_args!(
                         "SHAPE_REPRESENTATION_RELATIONSHIP('','',#{rep},#{srep})"
                     ));
                 }
@@ -3619,31 +3881,35 @@ pub fn write_colored(
         items.extend(&places);
         // The assembly: its representation holds the instances' placements.
         let n = encode_string(name);
-        let p = w.add(&format!("PRODUCT({n},{n},'',(#{pctx}))"));
-        w.add(&format!(
+        let p = w.add(format_args!("PRODUCT({n},{n},'',(#{pctx}))"));
+        w.add(format_args!(
             "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{p}))"
         ));
-        let pf = w.add(&format!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
-        let apd = w.add(&format!("PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"));
-        let pds = w.add(&format!("PRODUCT_DEFINITION_SHAPE('','',#{apd})"));
-        let arep = w.add(&format!(
+        let pf = w.add(format_args!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
+        let apd = w.add(format_args!(
+            "PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"
+        ));
+        let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{apd})"));
+        let arep = w.add(format_args!(
             "SHAPE_REPRESENTATION({n},({}),#{ctx})",
             Writer::refs(&items)
         ));
-        w.add(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{arep})"));
+        w.add(format_args!(
+            "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{arep})"
+        ));
         for (k, (part, _, iname)) in insts.iter().enumerate() {
             let (ppd, prep, pax) = written[*part];
             let nm = encode_string(iname);
-            let nauo = w.add(&format!(
+            let nauo = w.add(format_args!(
                 "NEXT_ASSEMBLY_USAGE_OCCURRENCE({nm},{nm},'',#{apd},#{ppd},$)"
             ));
-            let npds = w.add(&format!("PRODUCT_DEFINITION_SHAPE({nm},'',#{nauo})"));
-            let idt = w.add(&format!(
+            let npds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE({nm},'',#{nauo})"));
+            let idt = w.add(format_args!(
                 "ITEM_DEFINED_TRANSFORMATION('','',#{pax},#{})",
                 places[k]
             ));
-            let rr = w.add(&format!("(REPRESENTATION_RELATIONSHIP('','',#{prep},#{arep}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt}) SHAPE_REPRESENTATION_RELATIONSHIP())"));
-            w.add(&format!(
+            let rr = w.add(format_args!("(REPRESENTATION_RELATIONSHIP('','',#{prep},#{arep}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt}) SHAPE_REPRESENTATION_RELATIONSHIP())"));
+            w.add(format_args!(
                 "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rr},#{npds})"
             ));
         }
@@ -3655,32 +3921,32 @@ pub fn write_colored(
         for (face, c) in styled {
             let psa = *styles.entry(c).or_insert_with(|| {
                 let [r, g, b, a] = c.map(|x| f64::from(x) / 255.0);
-                let rgb = w.add(&format!(
+                let rgb = w.add(format_args!(
                     "COLOUR_RGB('',{},{},{})",
                     real(r),
                     real(g),
                     real(b)
                 ));
-                let fasc = w.add(&format!("FILL_AREA_STYLE_COLOUR('',#{rgb})"));
-                let fas = w.add(&format!("FILL_AREA_STYLE('',(#{fasc}))"));
-                let ssfa = w.add(&format!("SURFACE_STYLE_FILL_AREA(#{fas})"));
+                let fasc = w.add(format_args!("FILL_AREA_STYLE_COLOUR('',#{rgb})"));
+                let fas = w.add(format_args!("FILL_AREA_STYLE('',(#{fasc}))"));
+                let ssfa = w.add(format_args!("SURFACE_STYLE_FILL_AREA(#{fas})"));
                 let mut elems = vec![ssfa];
                 if c[3] < 255 {
-                    let t = w.add(&format!("SURFACE_STYLE_TRANSPARENT({})", real(1.0 - a)));
-                    elems.push(w.add(&format!(
+                    let t = w.add(format_args!("SURFACE_STYLE_TRANSPARENT({})", real(1.0 - a)));
+                    elems.push(w.add(format_args!(
                         "SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#{rgb},(#{t}))"
                     )));
                 }
-                let sss = w.add(&format!(
+                let sss = w.add(format_args!(
                     "SURFACE_SIDE_STYLE('',({}))",
                     Writer::refs(&elems)
                 ));
-                let ssu = w.add(&format!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
-                w.add(&format!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"))
+                let ssu = w.add(format_args!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
+                w.add(format_args!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"))
             });
-            items.push(w.add(&format!("STYLED_ITEM('color',(#{psa}),#{face})")));
+            items.push(w.add(format_args!("STYLED_ITEM('color',(#{psa}),#{face})")));
         }
-        w.add(&format!(
+        w.add(format_args!(
             "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{ctx})",
             Writer::refs(&items)
         ));
@@ -3693,6 +3959,71 @@ pub fn write_colored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screwed band (a line turned four times round an axis as it climbs), fitted with a
+    /// cubic through 1200 sites along the screw: written through under half the poles that way,
+    /// the same surface at the same parameters to [`LIGHT_WITHIN`] of its extent, its two poles
+    /// across kept.
+    #[test]
+    fn a_dense_surface_is_written_through_fewer_poles() {
+        let at = |t: f64, r: f64| {
+            let a = 8.0 * std::f64::consts::PI * t;
+            P3::new(r * a.cos(), r * a.sin(), 30.0 * t)
+        };
+        let ts: Vec<f64> = (0..1200).map(|i| i as f64 / 1199.0).collect();
+        let rails: Vec<NurbsCurve> = [5.0, 9.0]
+            .iter()
+            .map(|&r| {
+                let pts: Vec<P3> = ts.iter().map(|&t| at(t, r)).collect();
+                NurbsCurve::interpolate(&pts, &ts, 3, None, None)
+            })
+            .collect();
+        let n = NurbsSurface::new(
+            3,
+            1,
+            rails[0].knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            (0..rails[0].cps.len())
+                .map(|a| vec![rails[0].cps[a], rails[1].cps[a]])
+                .collect(),
+        )
+        .unwrap();
+        let l = lighter_along_u(&n).expect("a lighter surface");
+        assert!(
+            l.cps.len() * 2 < n.cps.len(),
+            "{} of {}",
+            l.cps.len(),
+            n.cps.len()
+        );
+        assert_eq!(l.cps[0].len(), 2);
+        let extent = 35.0;
+        for i in 0..=300 {
+            for j in 0..=4 {
+                let (u, v) = (i as f64 / 300.0, j as f64 / 4.0);
+                let miss = (l.point(u, v) - n.point(u, v)).norm();
+                assert!(miss < 2.0 * LIGHT_WITHIN * extent, "off by {miss:e}");
+            }
+        }
+        // Across (two poles, a line): nothing to gain, and the surface turned over is itself
+        // turned back.
+        assert!(lighter_along_u(&turned(&n)).is_none());
+        let back = turned(&turned(&n));
+        assert_eq!(back.cps, n.cps);
+        // In fewer digits: within a hundredth of that closeness, the corners to the bit.
+        let f = fewer_digits(&l).expect("fewer digits");
+        assert_eq!(f.cps[0][0], l.cps[0][0]);
+        let moved = f
+            .cps
+            .iter()
+            .flatten()
+            .zip(l.cps.iter().flatten())
+            .map(|(a, b)| (a - b).norm())
+            .fold(0.0, f64::max);
+        assert!(
+            moved > 0.0 && moved < LIGHT_WITHIN * extent / 50.0,
+            "{moved:e}"
+        );
+    }
 
     /// A smooth cubic of many poles is written as a quintic of fewer that keeps its ends to the
     /// bit and stays within [`LIGHT_WITHIN`] of it at the same parameters; a cubic with a corner
@@ -3831,7 +4162,7 @@ END-ISO-10303-21;
             "a\\b \u{1F600}"
         );
         for x in [1.0, 0.1, -2.5e-9, 1e20, 123456.789, 1e-4] {
-            assert_eq!(parse_real(&real(x)), Some(x), "{}", real(x));
+            assert_eq!(parse_real(&real(x).to_string()), Some(x), "{}", real(x));
         }
     }
 
@@ -4085,5 +4416,78 @@ END-ISO-10303-21;
         assert_eq!(b.solids.len(), 1);
         let mp = super::super::mass::body_mass(b);
         assert!((mp.volume - 25.4f64.powi(3)).abs() < 1e-6, "{}", mp.volume);
+    }
+    /// A quarter elbow of a round bar as Onshape writes a bent tube: its wall a face of a
+    /// torus bounded only by the two end circles (no seam), then two flat ends.
+    #[test]
+    fn reads_a_torus_band_between_two_circles() {
+        let mut s = String::from(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n",
+        );
+        // Points and directions.
+        for (id, p) in [
+            (1, [0., 0., 0.]),
+            (2, [50., 0., 0.]),
+            (3, [0., 50., 0.]),
+            (4, [55., 0., 0.]),
+            (5, [0., 55., 0.]),
+        ] {
+            let _ = writeln!(
+                s,
+                "#{id}=CARTESIAN_POINT('',({},{},{}));",
+                real(p[0]),
+                real(p[1]),
+                real(p[2])
+            );
+        }
+        for (id, d) in [
+            (11, [0., 0., 1.]),
+            (12, [1., 0., 0.]),
+            (13, [0., 1., 0.]),
+            (14, [0., -1., 0.]),
+            (15, [-1., 0., 0.]),
+        ] {
+            let _ = writeln!(
+                s,
+                "#{id}=DIRECTION('',({},{},{}));",
+                real(d[0]),
+                real(d[1]),
+                real(d[2])
+            );
+        }
+        s.push_str(
+            "#20=AXIS2_PLACEMENT_3D('',#1,#11,#12);\n\
+             #21=TOROIDAL_SURFACE('',#20,50.,5.);\n\
+             #22=AXIS2_PLACEMENT_3D('',#2,#13,#12);\n#23=CIRCLE('',#22,5.);\n\
+             #24=AXIS2_PLACEMENT_3D('',#3,#12,#13);\n#25=CIRCLE('',#24,5.);\n\
+             #26=AXIS2_PLACEMENT_3D('',#2,#14,#12);\n#27=PLANE('',#26);\n\
+             #28=AXIS2_PLACEMENT_3D('',#3,#15,#13);\n#29=PLANE('',#28);\n\
+             #30=VERTEX_POINT('',#4);\n#31=VERTEX_POINT('',#5);\n\
+             #32=EDGE_CURVE('',#30,#30,#23,.T.);\n#33=EDGE_CURVE('',#31,#31,#25,.T.);\n\
+             #40=ORIENTED_EDGE('',*,*,#32,.T.);\n#41=ORIENTED_EDGE('',*,*,#33,.T.);\n\
+             #42=ORIENTED_EDGE('',*,*,#32,.F.);\n#43=ORIENTED_EDGE('',*,*,#33,.F.);\n\
+             #50=EDGE_LOOP('',(#40));\n#51=EDGE_LOOP('',(#41));\n\
+             #52=EDGE_LOOP('',(#42));\n#53=EDGE_LOOP('',(#43));\n\
+             #60=FACE_BOUND('',#50,.T.);\n#61=FACE_BOUND('',#51,.T.);\n\
+             #62=FACE_BOUND('',#52,.T.);\n#63=FACE_BOUND('',#53,.T.);\n\
+             #70=ADVANCED_FACE('',(#60,#61),#21,.T.);\n\
+             #71=ADVANCED_FACE('',(#62),#27,.T.);\n#72=ADVANCED_FACE('',(#63),#29,.T.);\n\
+             #80=CLOSED_SHELL('',(#70,#71,#72));\n#81=MANIFOLD_SOLID_BREP('elbow',#80);\n\
+             #82=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#81),#83);\n\
+             #83=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#84,#85)) REPRESENTATION_CONTEXT('',''));\n\
+             #84=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #85=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             ENDSEC;\nEND-ISO-10303-21;\n",
+        );
+        let m = read(s.as_bytes()).unwrap();
+        assert_eq!(m.parts.len(), 1);
+        let b = &m.parts[0].body;
+        assert!(b.check().is_empty(), "{:?}", b.check());
+        assert_eq!(b.solids.len(), 1);
+        assert_eq!(b.faces.len(), 3);
+        // A quarter of a torus: 2π²Rr² / 4.
+        let want = std::f64::consts::PI.powi(2) * 50.0 * 25.0 / 2.0;
+        let mp = super::super::mass::body_mass(b);
+        assert!((mp.volume - want).abs() < 1e-6, "{} vs {want}", mp.volume);
     }
 }

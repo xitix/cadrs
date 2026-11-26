@@ -5,7 +5,7 @@
 //! rotate, pan and zoom gestures; a drawing sheet has no rotate, so its rotate gestures pan it
 //! ([`MousePreset::sheet_action`]), as Onshape's do (D2.2: right- or middle-drag pans).
 //!
-//! The wheel zooms in every preset.
+//! The wheel zooms in every preset (rolling away zooms in, unless `invert_wheel_zoom`).
 //!
 //! The **color scheme** ([`ColorScheme`]): light, dark, or whatever the system uses.
 //!
@@ -289,6 +289,112 @@ pub enum ColorScheme {
     Dark,
 }
 
+/// A choice saved by its code, so that a code this cadrs doesn't know (a newer one's) reads as
+/// the default instead of making the whole file unreadable (which would reset every preference).
+macro_rules! coded_choice {
+    ($ty:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
+        impl $ty {
+            pub const ALL: &'static [$ty] = &[$($ty::$variant),+];
+
+            /// Its code, as saved.
+            pub fn code(self) -> &'static str {
+                match self {
+                    $($ty::$variant => $code),+
+                }
+            }
+
+            /// The choice with this code, if there is one.
+            pub fn from_code(code: &str) -> Option<$ty> {
+                $ty::ALL.iter().copied().find(|c| c.code() == code)
+            }
+        }
+
+        impl Serialize for $ty {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.code())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let code = String::deserialize(d)?;
+                Ok($ty::from_code(&code).unwrap_or_default())
+            }
+        }
+    };
+}
+
+/// How the ground grid under the 3D view looks (Preferences › Interface › Grid).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GridStyle {
+    /// No grid.
+    Off,
+    /// A faint line on every step and a small cross on every fifth line (the schematic's).
+    Crossed,
+    /// A faint line on every step and a stronger one on every tenth.
+    #[default]
+    Lines,
+}
+
+coded_choice!(GridStyle {
+    Off => "off",
+    Crossed => "crossed",
+    Lines => "lines",
+});
+
+/// Which way of moving a SpaceMouse's cap zooms (Preferences › Navigation › SpaceMouse); the
+/// other of the two moves the view up and down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SpaceMouseZoom {
+    /// Pulling the cap up and pushing it down.
+    #[default]
+    UpDown,
+    /// Moving the cap forward (away from you) and backward.
+    ForwardBackward,
+}
+
+coded_choice!(SpaceMouseZoom {
+    UpDown => "up-down",
+    ForwardBackward => "forward-backward",
+});
+
+/// How the origin is drawn in the 3D view (Preferences › Interface › Origin; the eye on the
+/// feature list's Origin row hides and shows it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OriginStyle {
+    /// Not drawn, and not picked in the view (the feature list's row still picks it).
+    Hidden,
+    /// A small bullseye, Onshape's.
+    #[default]
+    Dot,
+    /// Short red, green and blue lines along X, Y and Z.
+    Axes,
+}
+
+coded_choice!(OriginStyle {
+    Hidden => "hidden",
+    Dot => "dot",
+    Axes => "axes",
+});
+
+/// What the frame-stats panel at the 3D view's bottom left shows (Preferences › Interface).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FrameStatsMode {
+    /// Nothing.
+    #[default]
+    Off,
+    /// The frame rate line alone.
+    Fps,
+    /// The frame rate and where the frame's time goes.
+    Details,
+}
+
+coded_choice!(FrameStatsMode {
+    Off => "off",
+    Fps => "fps",
+    Details => "details",
+});
+
 /// The local preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -319,7 +425,7 @@ pub struct Preferences {
     /// documents others published, and help others find them. On unless the user turns it off.
     #[serde(default = "default_true")]
     pub public_documents: bool,
-    /// Time every system and schedule, for the frame panel's details (F12) and
+    /// Time every system and schedule, for the frame panel's details and
     /// `get_frame_stats`. It costs about a fifth of each frame, so it's off unless wanted, and
     /// takes effect at the next start (`cadrs_app::frame_profile::CpuProfiling`).
     #[serde(default)]
@@ -341,6 +447,31 @@ pub struct Preferences {
     /// other gesture.
     #[serde(default)]
     pub keep_camera_up: bool,
+    /// Turn the view normal to the sketch plane when a sketch starts (once it has its plane) and
+    /// when one is opened for editing, as `N` does (issue #265, like SolidWorks's "Auto-rotate
+    /// view normal to sketch plane"). Off, the view stays where it is, as in Onshape.
+    #[serde(default)]
+    pub sketch_view_normal: bool,
+    /// Invert the wheel's zoom: rolling the wheel toward you zooms in. Off (the default),
+    /// rolling it away from you zooms in. Every view the wheel zooms follows it.
+    #[serde(default)]
+    pub invert_wheel_zoom: bool,
+    /// The ground grid's look, or none ([`GridStyle`]).
+    #[serde(default)]
+    pub grid: GridStyle,
+    /// What the frame-stats panel shows ([`FrameStatsMode`]); nothing unless asked for.
+    #[serde(default)]
+    pub frame_stats: FrameStatsMode,
+    /// How the origin is drawn ([`OriginStyle`]).
+    #[serde(default)]
+    pub origin: OriginStyle,
+    /// Which way of moving a SpaceMouse's cap zooms ([`SpaceMouseZoom`]).
+    #[serde(default)]
+    pub space_mouse_zoom: SpaceMouseZoom,
+    /// A SpaceMouse's speed, pan, zoom and turn alike, in percent of the default (one of
+    /// [`SPACE_MOUSE_SPEEDS`]).
+    #[serde(default = "default_space_mouse_speed")]
+    pub space_mouse_speed: u16,
 }
 
 /// A language cadrs's interface has a catalog for (`cadrs_ui::i18n::LANGUAGES`, in the same
@@ -453,8 +584,22 @@ impl Default for Preferences {
             language: Language::English,
             last_slicer: None,
             keep_camera_up: false,
+            sketch_view_normal: false,
+            invert_wheel_zoom: false,
+            grid: GridStyle::default(),
+            frame_stats: FrameStatsMode::default(),
+            origin: OriginStyle::default(),
+            space_mouse_zoom: SpaceMouseZoom::default(),
+            space_mouse_speed: default_space_mouse_speed(),
         }
     }
+}
+
+/// The SpaceMouse speeds offered (percent of the default).
+pub const SPACE_MOUSE_SPEEDS: [u16; 7] = [25, 50, 75, 100, 150, 200, 300];
+
+fn default_space_mouse_speed() -> u16 {
+    100
 }
 
 /// The interface sizes offered (percent).
@@ -465,6 +610,24 @@ fn default_ui_scale() -> u16 {
 }
 
 impl Preferences {
+    /// The wheel's zoom steps from `lines` rolled (> 0 away from the user): > 0 zooms in.
+    /// Rolling away zooms in, unless [`Preferences::invert_wheel_zoom`] is on.
+    pub fn wheel_zoom(&self, lines: f32) -> f32 {
+        if self.invert_wheel_zoom {
+            -lines
+        } else {
+            lines
+        }
+    }
+
+    /// The SpaceMouse's speed as a factor (1 is the default), kept within the speeds offered.
+    pub fn space_mouse_speed_factor(&self) -> f32 {
+        f32::from(self.space_mouse_speed.clamp(
+            SPACE_MOUSE_SPEEDS[0],
+            SPACE_MOUSE_SPEEDS[SPACE_MOUSE_SPEEDS.len() - 1],
+        )) / 100.0
+    }
+
     /// The interface's scale as a factor (1 is the display's own), kept within the sizes offered.
     pub fn ui_scale_factor(&self) -> f32 {
         f32::from(
@@ -523,6 +686,19 @@ impl Preferences {
 mod tests {
     use super::*;
     use MouseButton::Left;
+
+    #[test]
+    fn the_wheel_zoom_turns_round_when_inverted() {
+        let mut p = Preferences::default();
+        // Away from the user (> 0) zooms in by default.
+        assert_eq!(p.wheel_zoom(2.0), 2.0);
+        p.invert_wheel_zoom = true;
+        assert_eq!(p.wheel_zoom(2.0), -2.0);
+        assert_eq!(p.wheel_zoom(-0.5), 0.5);
+        // A file from before the setting reads with it off.
+        let old: Preferences = ron::from_str("(mouse: Onshape)").unwrap();
+        assert!(!old.invert_wheel_zoom);
+    }
 
     #[test]
     fn the_mapping_table() {
@@ -643,6 +819,13 @@ mod tests {
             language: Language::PortugueseBrazil,
             last_slicer: Some(0),
             keep_camera_up: true,
+            sketch_view_normal: true,
+            invert_wheel_zoom: true,
+            grid: GridStyle::Off,
+            frame_stats: FrameStatsMode::Fps,
+            origin: OriginStyle::Axes,
+            space_mouse_zoom: SpaceMouseZoom::ForwardBackward,
+            space_mouse_speed: 150,
         };
         p.save(&dir).unwrap();
         assert_eq!(Preferences::load(&dir), p);
@@ -694,5 +877,30 @@ mod tests {
             .ui_scale_factor(),
             2.0
         );
+    }
+
+    /// The grid and the frame panel are saved by code; one this cadrs doesn't know (a newer
+    /// one's) reads as the default and keeps the other preferences.
+    #[test]
+    fn grid_and_frame_stats_read_by_code() {
+        let p = Preferences::default();
+        assert_eq!(p.grid, GridStyle::Lines);
+        assert_eq!(p.frame_stats, FrameStatsMode::Off);
+        assert_eq!(p.origin, OriginStyle::Dot);
+        let text = ron::to_string(&Preferences {
+            grid: GridStyle::Crossed,
+            frame_stats: FrameStatsMode::Details,
+            ..p
+        })
+        .unwrap();
+        assert!(text.contains(r#"grid:"crossed""#), "{text}");
+        let back: Preferences = ron::from_str(&text).unwrap();
+        assert_eq!(back.grid, GridStyle::Crossed);
+        assert_eq!(back.frame_stats, FrameStatsMode::Details);
+        let newer: Preferences =
+            ron::from_str(r#"(grid: "dots", frame_stats: "graph", ui_scale: 125)"#).unwrap();
+        assert_eq!(newer.grid, GridStyle::Lines);
+        assert_eq!(newer.frame_stats, FrameStatsMode::Off);
+        assert_eq!(newer.ui_scale, 125);
     }
 }

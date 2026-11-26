@@ -3,6 +3,7 @@
 
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreateDocument {
@@ -240,6 +241,18 @@ pub struct SetPreferences {
     /// are made (false). Omitted: unchanged.
     #[serde(default)]
     pub vsync: Option<bool>,
+    /// The ground grid: "off", "crossed" (a cross every fifth line) or "lines" (a stronger line
+    /// every tenth). Omitted: unchanged.
+    #[serde(default)]
+    pub grid: Option<String>,
+    /// How the origin is drawn: "hidden", "dot" or "axes" (red, green and blue X, Y, Z).
+    /// Omitted: unchanged.
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// The frame-stats panel at the view's bottom left: "off", "fps" or "details". Omitted:
+    /// unchanged.
+    #[serde(default)]
+    pub frame_stats: Option<String>,
 }
 
 /// Renames a part and/or sets its colour.
@@ -503,9 +516,124 @@ pub struct AddAnnotation {
     /// The annotation as the drawing file stores it, e.g. {"Dimension": {"kind": {"Distance":
     /// {"a": <pick>, "b": <pick>, "orient": "Horizontal"}}, "text": [x, y]}} or {"Dimension":
     /// {"kind": {"Diameter": <edge ref>}, "text": [x, y]}}. A pick is {"Edge": <edge ref>} or
-    /// {"Point": …}; an edge ref is the "ref" that list_edges gives. Positions are view 2D in mm,
-    /// before the view's scale. Orient: "Horizontal", "Vertical" or "Aligned".
+    /// {"Point": {"edge": <edge ref>, "of": "End" | "Mid" | "Center", "hint": [x, y]}} (the end
+    /// nearest the hint); an edge ref is the "ref" that list_edges gives. Positions are view 2D
+    /// in model mm (x right, y up from the model origin), before the view's scale. Orient:
+    /// "Horizontal", "Vertical" or "Aligned". Also {"Centermark": <edge ref>}, {"HoleCallout":
+    /// {"edge": <edge ref>, "text": [x, y], "prefix": "4x"}}, {"CircleCenterline": {"ThreePoints":
+    /// [<point>, <point>, <point>]}} (points without the "Point" wrapper).
     pub annotation: serde_json::Value,
+}
+
+/// A view added to a drawing's sheet: any orientation, anywhere on the sheet.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AddView {
+    /// The drawing tab's name; omitted: the active tab (which must be a drawing).
+    #[serde(default)]
+    pub drawing: Option<String>,
+    /// The view's name on the sheet (add_annotation and edit_view find it by this); omitted:
+    /// the named orientation's ("Front", "Top" ...) or "View N".
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The Part Studio drawn; omitted: the one the drawing was made of.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+    /// The direction of sight, from the eye into the model, in model coordinates: [0, 1, 0] is
+    /// the front view, [0, 0, -1] the top view.
+    pub dir: [f64; 3],
+    /// The model direction that points right on the sheet (made square to `dir`); sheet-up is
+    /// then `x` × `dir`.
+    pub x: [f64; 3],
+    /// Where the model origin goes on the sheet (mm from the sheet's bottom-left corner).
+    pub anchor: [f64; 2],
+    /// The view's scale as "1:1" or "2:1"; omitted: the sheet's.
+    #[serde(default)]
+    pub scale: Option<String>,
+    /// Show hidden edges dashed.
+    #[serde(default)]
+    pub hidden_lines: Option<bool>,
+    /// Shade the faces.
+    #[serde(default)]
+    pub shaded: Option<bool>,
+    /// Counter-clockwise turn on the sheet, in degrees.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+}
+
+/// A change to a view of a drawing: only the given fields change.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EditView {
+    /// The drawing tab's name; omitted: the active tab (which must be a drawing).
+    #[serde(default)]
+    pub drawing: Option<String>,
+    /// The view's name on the sheet.
+    pub view: String,
+    /// Rename it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Move it: where the model origin goes on the sheet (mm from the bottom-left corner). An
+    /// aligned view (projected, section) stays in line with its parent unless `free` is set.
+    #[serde(default)]
+    pub anchor: Option<[f64; 2]>,
+    /// Its scale as "1:1" or "2:1" (it then no longer follows its parent's).
+    #[serde(default)]
+    pub scale: Option<String>,
+    #[serde(default)]
+    pub hidden_lines: Option<bool>,
+    #[serde(default)]
+    pub shaded: Option<bool>,
+    /// Counter-clockwise turn on the sheet, in degrees.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// Suppress (true) or restore (false) the alignment with its parent.
+    #[serde(default)]
+    pub free: Option<bool>,
+    /// Delete the view (with the views made from it) instead.
+    #[serde(default)]
+    pub delete: Option<bool>,
+}
+
+/// A section view of a view, cut along a line.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AddSectionView {
+    /// The drawing tab's name; omitted: the active tab (which must be a drawing).
+    #[serde(default)]
+    pub drawing: Option<String>,
+    /// The view that is cut: its name on the sheet.
+    pub view: String,
+    /// The cutting line's ends, in the cut view's 2D coordinates (model mm, x right and y up
+    /// from the model origin).
+    pub a: [f64; 2],
+    pub b: [f64; 2],
+    /// Where the section goes on the sheet (mm): it is folded out to this side of the cutting
+    /// line and stays in line with its parent, as far out as this point.
+    pub at: [f64; 2],
+}
+
+/// A drawing's section view shown in its Part Studio.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ShowSection {
+    /// The section view's name ("Section A-A"); omitted: list the sections and show none.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The drawing it is in, when several drawings have a section of that name.
+    #[serde(default)]
+    pub drawing: Option<String>,
+}
+
+/// A note on a drawing's sheet.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AddNote {
+    /// The drawing tab's name; omitted: the active tab (which must be a drawing).
+    #[serde(default)]
+    pub drawing: Option<String>,
+    /// The text; lines break at "\n".
+    pub text: String,
+    /// The text box's top-left corner on the sheet (mm from the bottom-left corner).
+    pub at: [f64; 2],
+    /// The cap height on the sheet in mm; omitted: 3.5.
+    #[serde(default)]
+    pub height: Option<f64>,
 }
 
 /// Renames a tab: a Part Studio (the drawing's title block shows its name) or a drawing.
@@ -551,6 +679,119 @@ pub struct InsertInstance {
     /// Fix the instance in place (the solver keeps it put, as ground); default false.
     #[serde(default)]
     pub fixed: bool,
+    /// For a configured Part Studio: the instance's configuration, input name → value (a
+    /// List's row name, a Checkbox's true or false); inputs
+    /// not given take the Part Studio's active values. Omitted: the active configuration.
+    #[serde(default)]
+    pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// A Part Studio's configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct GetConfiguration {
+    /// The Part Studio tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+}
+
+/// One input of a configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigInputSpec {
+    /// Its name: letters, digits and _ (a Checkbox's `#name` in expressions).
+    pub name: String,
+    /// "List" (a table of named configurations), "Checkbox" (`#name` 1 or 0), or a Value set
+    /// per configuration: "Length" (mm), "Angle" (degrees) or "Number" (`#name`).
+    pub kind: String,
+    /// A List's configurations (the table's rows), in order.
+    #[serde(default)]
+    pub rows: Vec<String>,
+    /// The default: a List's row name (omitted: the first), a Checkbox's true or false, a
+    /// Value's number or value with its unit.
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    /// Its configured parameters: the table's columns.
+    #[serde(default)]
+    pub parameters: Vec<ConfigParamSpec>,
+}
+
+/// A configured parameter: a column of an input's table.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigParamSpec {
+    /// The parameter, as get_configuration's `configurable` lists them: "Extrude 1 · Depth",
+    /// or "Length", "Angle" or "Number" for a plain output (a variable of its own, `name`, that
+    /// fields read through connect_parameter: the node view's + Output),
+    /// "Sketch 1 · D2" (a sketch dimension), "#len · Value" (a Variable feature's value),
+    /// "Fillet 1 · Suppressed", or a part's property: "Part 1 · Part number" (Name, Part
+    /// number, Description, Revision, Vendor, Category and custom properties; not Mass, Unit of
+    /// measure, Material or Appearance).
+    pub parameter: String,
+    /// Its value in each row (a List's rows in order; a Checkbox's unchecked then checked): an
+    /// expression ("12 mm", "#Length - 2 mm") or a number in the workspace unit; true or
+    /// false for a Suppressed parameter; text for a property ("" leaves it unset).
+    pub values: Vec<serde_json::Value>,
+    /// The column's variable, `#name` without the #, that its parameter reads and any other
+    /// field may (connect_parameter); omitted: named after the parameter ("Extrude_1_Depth").
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Defines a Part Studio's whole configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetConfiguration {
+    /// The Part Studio tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+    /// The inputs, in order (an empty list removes the configuration). Inputs and rows keep
+    /// their identity by name, so instances already in assemblies keep their configuration.
+    pub inputs: Vec<ConfigInputSpec>,
+    /// The configuration the Part Studio shows: input name → value (as `values` of
+    /// set_active_configuration); omitted: as it is (or the defaults).
+    #[serde(default)]
+    pub active: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// Picks the configuration a Part Studio shows.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetActiveConfiguration {
+    /// The Part Studio tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+    /// Input name → value: a List's row name, a Checkbox's
+    /// true or false. Inputs not given keep their value.
+    pub values: BTreeMap<String, serde_json::Value>,
+}
+
+/// Sets the configuration of assembly instances of a configured Part Studio.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetInstanceConfiguration {
+    /// The Assembly tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub assembly: Option<String>,
+    /// The instances, by name as get_assembly lists them ("Plate <1>") or id.
+    pub instances: Vec<String>,
+    /// Input name → value (as set_active_configuration's); inputs not given keep the
+    /// instance's value. Null: no configuration of its own (the Part Studio's active one, followed).
+    #[serde(default)]
+    pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// Wires a feature's field to an expression of the configuration's inputs (or Variables), as
+/// the node view's wires do; or unwires it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ConnectParameter {
+    /// The Part Studio tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+    /// The feature's name ("Extrude 1").
+    pub feature: String,
+    /// The field's label as the feature's dialog shows it ("Depth", "Radius", "Count"), a
+    /// sketch's dimension ("D1", "D2", … in the sketch's order), or "Bypass" for the feature's
+    /// suppression (suppressed while the expression is 0).
+    pub field: String,
+    /// The expression ("#length", "#length / 2"; a bare name is taken as `#name`); omitted:
+    /// unwire it (the field keeps its value as a number, Bypass is removed).
+    #[serde(default)]
+    pub expr: Option<String>,
 }
 
 /// Imports a file into the open document as a new Part Studio tab holding an Import feature.
@@ -634,6 +875,165 @@ pub struct SetMateValues {
     /// The mates to drive and their positions (each held within its limits); the other mates
     /// stay where they are.
     pub values: Vec<MateValueParam>,
+}
+
+/// An axis of a machine to change, found by its mate.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MachineAxisParam {
+    /// The name of the mate that moves the axis (as get_machine lists it), or the axis's
+    /// current name.
+    pub mate: String,
+    /// The name it is programmed by: "X", "A", "J3".
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The axis counts the other way from its mate.
+    #[serde(default)]
+    pub reversed: Option<bool>,
+    /// The value it parks at (mm or degrees).
+    #[serde(default)]
+    pub home: Option<f64>,
+    /// Its least and greatest value (mm or degrees); omitted: the mate's limits.
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// A rotary axis without stops.
+    #[serde(default)]
+    pub continuous: Option<bool>,
+}
+
+/// A named position of an actuator.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MachinePositionParam {
+    /// "Open", "Pocket 1".
+    pub name: String,
+    /// The mate's value there (mm or degrees).
+    pub value: f64,
+}
+
+/// A mate that moves something other than the tool or the work (a door, a tool carousel).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MachineActuatorParam {
+    /// The mate's name: one of get_machine's free_mates, or an actuator's mate.
+    pub mate: String,
+    /// The actuator's name; omitted: the mate's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Its named positions (replacing those it has).
+    #[serde(default)]
+    pub positions: Option<Vec<MachinePositionParam>>,
+    /// It is the tool magazine: its positions become the pockets, numbered from 1.
+    #[serde(default)]
+    pub magazine: Option<bool>,
+}
+
+/// The machine's controller.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MachineControllerParam {
+    /// A catalogue machine to start from, by name ("3-axis mill — Fanuc"): its dialect, post
+    /// settings, spindle and tool changer.
+    #[serde(default)]
+    pub catalogue: Option<String>,
+    /// The G-code dialect: Fanuc, Haas, LinuxCNC, GRBL or Mach3.
+    #[serde(default)]
+    pub dialect: Option<String>,
+    /// Tool centre point control (a machine with rotary axes): the controller keeps the tool's
+    /// tip on the path while they turn.
+    #[serde(default)]
+    pub tcp: Option<bool>,
+    /// It has an automatic tool changer.
+    #[serde(default)]
+    pub tool_changer: Option<bool>,
+    /// Its fastest spindle (rpm).
+    #[serde(default)]
+    pub max_spindle: Option<f64>,
+}
+
+/// Sets an assembly up as a machine CAM can drive.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SetMachine {
+    /// The Assembly tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub assembly: Option<String>,
+    /// Where the tool goes on: a frame on the spindle's nose in its instance's own coordinates,
+    /// Z out of the spindle, toward the work. Omitted: as the assembly has it.
+    #[serde(default)]
+    pub tool_mount: Option<MateFrame>,
+    /// Where the work goes on: a frame on the table (or chuck) in its instance's own
+    /// coordinates, Z out of the table. Omitted: as the assembly has it.
+    #[serde(default)]
+    pub table_mount: Option<MateFrame>,
+    /// Changes to the axes the mates make between the mounts (found by their mates' names);
+    /// an axis not listed keeps what it has, or what is proposed for it.
+    #[serde(default)]
+    pub axes: Option<Vec<MachineAxisParam>>,
+    /// Free mates to make actuators of, or actuators to change.
+    #[serde(default)]
+    pub actuators: Option<Vec<MachineActuatorParam>>,
+    #[serde(default)]
+    pub controller: Option<MachineControllerParam>,
+    /// Remove the machine definition instead: the assembly is an ordinary one again.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// Where to move an actuator: a value, or one of its named positions.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ActuatorTarget {
+    /// mm or degrees.
+    Value(f64),
+    /// A named position ("Open", "Pocket 3").
+    Position(String),
+}
+
+/// Moves a machine's axes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct JogMachine {
+    /// The Assembly tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub assembly: Option<String>,
+    /// Axis values by axis name, in mm or degrees: {"B": 30, "C": 45}. An axis not named stays
+    /// where it is.
+    #[serde(default)]
+    pub axes: std::collections::BTreeMap<String, f64>,
+    /// Actuators by name, each to a value (mm or degrees) or to one of its named positions:
+    /// {"Magazine": "Pocket 3"}.
+    #[serde(default)]
+    pub actuators: Option<std::collections::BTreeMap<String, ActuatorTarget>>,
+    /// Every axis to its home first (the axes named in `axes` then go where it says).
+    #[serde(default)]
+    pub home: bool,
+    /// Move the instances in the document (one undo step). Default false: a preview in the
+    /// view, with the Machine Builder open on the assembly.
+    #[serde(default)]
+    pub commit: bool,
+}
+
+/// A CAM Studio tab, by name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct GetCam {
+    /// The CAM Studio tab's name; omitted: the active tab, or the document's only CAM Studio.
+    #[serde(default)]
+    pub cam: Option<String>,
+}
+
+/// Chooses the machine of a CAM Studio's job.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SetCamMachine {
+    /// The CAM Studio tab's name; omitted: the active tab, or the document's only CAM Studio.
+    #[serde(default)]
+    pub cam: Option<String>,
+    /// The job's name; omitted: the active job.
+    #[serde(default)]
+    pub job: Option<String>,
+    /// A catalogue machine, by name ("3-axis mill — Fanuc"). Give this or `assembly`.
+    #[serde(default)]
+    pub catalogue: Option<String>,
+    /// An Assembly tab of this document that is set up as a machine (set_machine): the job's
+    /// machine is the assembly's, and follows it as it changes.
+    #[serde(default)]
+    pub assembly: Option<String>,
 }
 
 /// A PCB Studio board, by name.

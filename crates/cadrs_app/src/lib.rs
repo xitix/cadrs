@@ -14,6 +14,7 @@ pub mod appearance;
 pub mod applied;
 pub mod applied_dialog;
 pub mod assembly;
+pub mod awake;
 pub mod board_fit;
 pub mod board_in_studio;
 pub mod boolean;
@@ -22,14 +23,19 @@ pub mod camera;
 pub mod change_preview;
 pub mod collab;
 pub mod composite_ui;
+pub mod configuration_ui;
 pub mod create_selection;
 pub mod cursor;
+pub mod cut_list;
 pub mod debug_tools;
 pub mod derived_ui;
 pub mod direct_edit_ui;
+#[cfg(test)]
+mod docs_reference;
 pub mod document;
 pub mod draft_ui;
 pub mod drawing;
+pub mod drawing_sections;
 pub mod drop_import;
 pub mod eda;
 pub mod export_dialog;
@@ -44,10 +50,14 @@ pub mod flat_export_dialog;
 pub mod flat_ui;
 pub mod frame_profile;
 pub mod frame_stats;
+pub mod frame_ui;
 pub mod gallery;
+pub mod gear_ui;
 pub mod github;
 pub mod ground_grid;
+pub mod help;
 pub mod hidden_edges;
+pub mod hide_key;
 pub mod history_panel;
 pub mod identity;
 pub mod image_dialog;
@@ -61,15 +71,21 @@ pub mod manipulator;
 pub mod mass_props;
 pub mod material_dialog;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
-pub mod gear_ui;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_board;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp_button;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp_config;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp_machine;
 pub mod measure;
 pub mod move_document;
 pub mod native_document;
 pub mod network;
+pub mod node_view;
 pub mod notifications;
 pub mod part_folders;
 pub mod part_shading;
@@ -80,6 +96,7 @@ pub mod pattern_dialog;
 pub mod pcb;
 pub mod picture;
 pub mod plane_display;
+mod preferences_dialog;
 pub mod preferences_ui;
 pub mod properties_dialog;
 pub mod rebuild_indicator;
@@ -182,8 +199,24 @@ pub struct StartState(pub String);
 #[derive(Resource, Debug, Clone)]
 pub struct OpenAtStart(pub std::path::PathBuf);
 
+/// The app's log filter: Bevy's, with the peer-to-peer networking (iroh, its gossip, its QUIC
+/// layer noq) at errors only. They warn of what a peer network does all the time (an offline
+/// peer's dial timing out, a stranger's connection refused, a path kept open), which reads as
+/// trouble when it isn't. `RUST_LOG` overrides it (`RUST_LOG=info,iroh=warn` to see them); the
+/// seed peer (`--public-seed`) keeps Bevy's filter, where they help.
+pub fn log_filter() -> String {
+    format!(
+        "{}iroh=error,iroh_gossip=error,noq_proto=error",
+        bevy::log::DEFAULT_FILTER
+    )
+}
+
 /// The cadrs repository, for the app menu's GitHub and the top bar's (`github`).
 pub const GITHUB: &str = "https://github.com/rvdende/cadrs";
+/// The cadrs Discord server's invite (one that never expires), for the app menu's Discord.
+pub const DISCORD: &str = "https://discord.gg/AmmqETBTKg";
+/// The top of the README on GitHub, which links the downloads (the browser build's Download App).
+pub const README: &str = "https://github.com/rvdende/cadrs#readme";
 
 /// Opens `url` in the user's browser (in a page, a new tab).
 pub fn open_url(url: &str) {
@@ -457,6 +490,7 @@ impl ActiveDocument {
         // Derived features take their sources' snapshots (neither is an edit).
         cadrs_core::variable_studio::propagate(&mut doc, None);
         cadrs_core::derived::resolve_document(&mut doc);
+        cadrs_core::configuration::refresh_copies(&mut doc);
         Self {
             saved: std::sync::Arc::new(doc.clone()),
             opened: doc.clone(),
@@ -938,7 +972,12 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
-            .add_plugins((spacemouse::SpaceMousePlugin, walk::WalkPlugin))
+            .add_plugins((
+                spacemouse::SpaceMousePlugin,
+                walk::WalkPlugin,
+                awake::AwakePlugin,
+                help::HelpPlugin,
+            ))
             .add_plugins(top_bar::TopBarPlugin)
             .add_plugins(part_folders::PartFoldersPlugin)
             .add_plugins((
@@ -988,10 +1027,12 @@ impl Plugin for CadrsAppPlugin {
                 workspaces::WorkspacesPlugin,
                 repair::RepairPlugin,
                 replace_reference::ReplaceReferencePlugin,
+                configuration_ui::ConfigurationPlugin,
             ))
             .add_plugins((
                 appearance::AppearancePlugin,
                 side_panel::SidePanelPlugin,
+                cut_list::CutListPlugin,
                 material_dialog::MaterialDialogPlugin,
                 applied::AppliedPlugin,
                 sheetmetal_features_ui::SheetMetalFeaturesPlugin,
@@ -1021,6 +1062,7 @@ impl Plugin for CadrsAppPlugin {
                 measure::MeasurePlugin,
                 view_options::ViewOptionsPlugin,
                 section_view::SectionViewPlugin,
+                drawing_sections::DrawingSectionsPlugin,
                 hidden_edges::HiddenEdgesPlugin,
                 sheetmetal_p3i9_ui::Sm9Plugin,
             ))
@@ -1039,6 +1081,8 @@ impl Plugin for CadrsAppPlugin {
             ))
             .add_plugins((
                 variables_ui::VariablesPlugin,
+                node_view::NodeViewPlugin,
+                hide_key::HideKeyPlugin,
                 variable_studio_ui::VariableStudioUiPlugin,
                 scale_ui::ScalePlugin,
                 threads_ui::ThreadsPlugin,
@@ -1077,7 +1121,7 @@ impl Plugin for CadrsAppPlugin {
                 ),
             );
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_plugins(mcp::McpPlugin);
+        app.add_plugins((mcp::McpPlugin, mcp_button::McpButtonPlugin));
     }
 
     fn finish(&self, app: &mut App) {

@@ -14,6 +14,9 @@
 //!   view, `ex2-step8.png`).
 //! - A hidden part's row is greyed, with a crossed eye. A row's eye shows while it is hovered;
 //!   a click shows or hides the part.
+//! - **Composite parts (n)**, a group of their own. An open composite part is its members:
+//!   its eye (and Hide / Show) hides or shows them all, and its row is greyed once they all
+//!   are hidden.
 //! - A derived PCB board is a folder: its board part's row has a chevron, and its components
 //!   are listed under it (closed at first).
 
@@ -39,6 +42,7 @@ impl Plugin for PartsListPlugin {
         app.init_resource::<GroupsOpen>()
             .init_resource::<BoardsOpen>()
             .init_resource::<ShownParts>()
+            .init_resource::<PartRowIndex>()
             .add_systems(
                 Update,
                 (
@@ -46,6 +50,7 @@ impl Plugin for PartsListPlugin {
                     sync_isolate_bar,
                     exit_isolate_on_escape,
                     mark_menu_row,
+                    scroll_to_revealed.after(rebuild_part_list),
                 )
                     .after(crate::parts::PartsSet)
                     .run_if(in_state(AppState::Document)),
@@ -72,18 +77,29 @@ pub(crate) struct GroupHeader(PartKind);
 #[derive(Resource, Debug, Clone, Default)]
 pub struct ShownParts(pub Vec<PartId>);
 
+/// Each listed part's row, counted from the top with the headers and folders (every row is
+/// [`PART_ROW_PITCH`] tall), built or not: where to scroll to show it ([`reveal_part`]).
+#[derive(Resource, Debug, Clone, Default)]
+struct PartRowIndex(std::collections::HashMap<PartId, usize>);
+
 /// Which groups are open.
 #[derive(Resource, Debug, Clone, Copy)]
 struct GroupsOpen {
     parts: bool,
     surfaces: bool,
+    composites: bool,
 }
+
+/// The "Composite parts (n)" header.
+#[derive(Component, Debug, Clone, Copy)]
+struct CompositesHeader;
 
 impl Default for GroupsOpen {
     fn default() -> Self {
         Self {
             parts: true,
             surfaces: true,
+            composites: true,
         }
     }
 }
@@ -127,6 +143,8 @@ type RowKey = (
     Vec<cadrs_core::document::PartFolder>,
     // The interface's language (the headers' words).
     &'static str,
+    // Whether the composite parts' group is open.
+    bool,
 );
 
 /// Rebuilds the groups and rows when the parts, their names or visibility change.
@@ -138,6 +156,7 @@ fn rebuild_part_list(
     open: Res<GroupsOpen>,
     boards_open: Res<BoardsOpen>,
     mut shown_parts: ResMut<ShownParts>,
+    mut row_index: ResMut<PartRowIndex>,
     mut q_rows: Query<(
         Entity,
         Ref<PartRows>,
@@ -202,7 +221,7 @@ fn rebuild_part_list(
                 over.previews(p)
                     || (staged && over.staged.is_some_and(|f| p.features.contains(&f))),
                 // A board component hidden by its board's layout view greys as hidden.
-                cache.is_hidden_part(p.id) || cache.layout_hidden.contains(&p.id),
+                cache.row_hidden(p.id) || cache.layout_hidden.contains(&p.id),
                 composite(p.id),
             )
         })
@@ -232,6 +251,7 @@ fn rebuild_part_list(
         folders,
         // The headers' words.
         cadrs_ui::i18n::language(),
+        open.composites,
     );
     if !added && !moved && last.as_ref() == Some(&key) {
         return;
@@ -241,6 +261,7 @@ fn rebuild_part_list(
     let windowed = window.window_for(window.total.max(key.0.len()));
     let mut slots = cadrs_ui::virtual_rows::Slots::new(windowed.clone());
     let mut shown = Vec::new();
+    let mut index = std::collections::HashMap::new();
     commands.entity(container).despawn_children();
     commands.entity(container).with_children(|c| {
         let above = windowed.is_some().then(|| {
@@ -248,7 +269,8 @@ fn rebuild_part_list(
                 .id()
         });
         for kind in [PartKind::Solid, PartKind::Surface] {
-            let members: Vec<&PartRowKey> = key.0.iter().filter(|r| r.2 == kind).collect();
+            // (Composite parts have a group of their own, below.)
+            let members: Vec<&PartRowKey> = key.0.iter().filter(|r| r.2 == kind && !r.5).collect();
             // Onshape shows "Parts (0)" in an empty studio, and the other groups once they have
             // something.
             if kind == PartKind::Surface && members.is_empty() {
@@ -307,7 +329,16 @@ fn rebuild_part_list(
                 }
                 if folder.open {
                     for m in inside {
-                        rows.spawn(c, &t, &mut slots, &mut shown, m, 40.0, Some(folder.id));
+                        rows.spawn(
+                            c,
+                            &t,
+                            &mut slots,
+                            &mut shown,
+                            &mut index,
+                            m,
+                            40.0,
+                            Some(folder.id),
+                        );
                     }
                 }
             }
@@ -316,7 +347,34 @@ fn rebuild_part_list(
                 .iter()
                 .filter(|m| !component(&m.0) && !in_folder(&m.0))
             {
-                rows.spawn(c, &t, &mut slots, &mut shown, m, 22.0, None);
+                rows.spawn(c, &t, &mut slots, &mut shown, &mut index, m, 22.0, None);
+            }
+        }
+        // Composite parts: groups of parts, listed apart from them as Onshape does.
+        let composites: Vec<&PartRowKey> = key.0.iter().filter(|r| r.5).collect();
+        if !composites.is_empty() {
+            if slots.take(PART_ROW_PITCH) {
+                c.spawn((
+                    TreeItem::new(
+                        "composite-parts-section-header",
+                        format!("{} ({})", tr("composite-parts"), composites.len()),
+                    )
+                    .disclosure(Some(open.composites))
+                    .left(2.0)
+                    .build(&t),
+                    CompositesHeader,
+                ));
+            }
+            if open.composites {
+                let rows = Rows {
+                    members: &composites,
+                    boards: &key.3,
+                    boards_open: &key.4,
+                    kind: PartKind::Solid,
+                };
+                for m in &composites {
+                    rows.spawn(c, &t, &mut slots, &mut shown, &mut index, m, 22.0, None);
+                }
             }
         }
         if let Some(above) = above {
@@ -330,6 +388,7 @@ fn rebuild_part_list(
     });
     window.bypass_change_detection().total = slots.count();
     shown_parts.0 = shown;
+    row_index.0 = index;
     *last = Some(key);
 }
 
@@ -351,6 +410,7 @@ impl Rows<'_> {
         t: &Theme,
         slots: &mut cadrs_ui::virtual_rows::Slots,
         shown: &mut Vec<PartId>,
+        index: &mut std::collections::HashMap<PartId, usize>,
         m: &PartRowKey,
         left: f32,
         folder: Option<cadrs_core::FeatureId>,
@@ -358,6 +418,7 @@ impl Rows<'_> {
         let board = self.boards.iter().find(|(b, _)| *b == m.0);
         let open = board.is_some_and(|(b, _)| self.boards_open.contains(b));
         shown.push(m.0);
+        index.insert(m.0, slots.next_index());
         if slots.take(PART_ROW_PITCH) {
             spawn_row(c, t, m, self.kind, left, board.map(|_| open), folder);
         }
@@ -367,12 +428,120 @@ impl Rows<'_> {
                 .filter_map(|id| self.members.iter().find(|r| r.0 == *id))
             {
                 shown.push(cm.0);
+                index.insert(cm.0, slots.next_index());
                 if slots.take(PART_ROW_PITCH) {
                     spawn_row(c, t, cm, self.kind, left + 18.0, None, folder);
                 }
             }
         }
     }
+}
+
+/// A part to bring into view in the Parts list, once its row is counted ([`reveal_part`]).
+#[derive(Resource, Debug, Clone, Copy)]
+struct RevealPart {
+    id: PartId,
+    frames: u32,
+}
+
+/// Find in parts list: selects part `id`, opens its group, its folder and the derived board it
+/// is a component of if closed, and scrolls the list to its row (a part right-clicked in the
+/// view, which may be anywhere in a long list).
+pub fn reveal_part(world: &mut World, id: PartId) {
+    let (kind, composite, folder) = {
+        let Some(doc) = world.get_resource::<ActiveDocument>() else {
+            return;
+        };
+        let Some(el) = doc.active_element() else {
+            return;
+        };
+        let kind = world
+            .resource::<PartCache>()
+            .parts
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.kind);
+        let composite = cadrs_core::transform::is_composite_part(&doc.doc, el.id, id);
+        let folder = el
+            .part_folders()
+            .iter()
+            .find(|f| f.parts.contains(&id) && !f.open)
+            .map(|f| (el.id, f.id));
+        (kind, composite, folder)
+    };
+    {
+        let mut open = world.resource_mut::<GroupsOpen>();
+        match (composite, kind) {
+            (true, _) => open.composites = true,
+            (false, Some(PartKind::Solid)) => open.parts = true,
+            (false, Some(PartKind::Surface)) => open.surfaces = true,
+            (false, None) => {}
+        }
+    }
+    let board = world
+        .resource::<PartCache>()
+        .derived
+        .values()
+        .flat_map(|o| {
+            o.boards
+                .iter()
+                .map(move |b| (b.part, o.components_of(b.part)))
+        })
+        .find(|(_, c)| c.contains(&id))
+        .map(|(b, _)| b);
+    if let Some(b) = board {
+        let mut boards = world.resource_mut::<BoardsOpen>();
+        if !boards.0.contains(&b) {
+            boards.0.push(b);
+        }
+    }
+    if let (Some((element, folder)), Some(mut doc)) =
+        (folder, world.get_resource_mut::<ActiveDocument>())
+    {
+        let _ = doc.execute(&cadrs_core::commands::SetPartFolder {
+            element,
+            folder,
+            open: Some(true),
+            name: None,
+        });
+    }
+    world.resource_mut::<Selection>().0 = vec![Pick::Part(id)];
+    world.insert_resource(RevealPart { id, frames: 0 });
+}
+
+/// Scrolls the Parts list so the revealed part's row is in view, once the list is rebuilt with
+/// what [`reveal_part`] opened (given up after a second). A long list builds only the rows near
+/// what it shows, so the row is placed by its index, built or not.
+fn scroll_to_revealed(
+    mut commands: Commands,
+    reveal: Option<ResMut<RevealPart>>,
+    index: Res<PartRowIndex>,
+    mut q_list: Query<(&ComputedNode, &mut ScrollPosition), With<PartRows>>,
+) {
+    let Some(mut reveal) = reveal else { return };
+    reveal.frames += 1;
+    if reveal.frames > 60 {
+        commands.remove_resource::<RevealPart>();
+        return;
+    }
+    // (A frame for the rows to be rebuilt and one for their layout.)
+    if reveal.frames < 3 {
+        return;
+    }
+    let (Some(&i), Ok((list, mut pos))) = (index.0.get(&reveal.id), q_list.single_mut()) else {
+        return;
+    };
+    let view = list.size().y * list.inverse_scale_factor();
+    if view <= 0.0 {
+        return;
+    }
+    let (top, bottom) = (i as f32 * PART_ROW_PITCH, (i + 1) as f32 * PART_ROW_PITCH);
+    if top < pos.y {
+        pos.y = top;
+    } else if bottom > pos.y + view {
+        pos.y = bottom - view;
+    }
+    commands.remove_resource::<RevealPart>();
 }
 
 /// A part's row: `left` its indent; `folder` a board's chevron (open or not); `in_folder` the
@@ -392,7 +561,7 @@ fn spawn_row(
             .with_selected(t.list_selected),
         border: StateColors::all(Color::NONE),
         foreground: StateColors::all(if *hidden {
-            Color::srgb_u8(0xa6, 0xa6, 0xa6)
+            crate::feature_list::hidden_fg(t)
         } else {
             t.foreground
         }),
@@ -426,7 +595,7 @@ fn spawn_row(
         .toggle_keeps_off()
         .icon(icon_name, 16.0)
         .icon_color(if *hidden {
-            Color::srgb_u8(0xc4, 0xc4, 0xc4)
+            crate::feature_list::hidden_icon(t)
         } else {
             t.muted_foreground
         })
@@ -477,8 +646,10 @@ fn on_part_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&PartRow>, mut command
     };
     let part = row.0;
     commands.queue(move |world: &mut World| {
-        let hidden = !world.resource::<PartCache>().is_hidden_part(part);
-        let parts = vec![part];
+        // (A composite part's eye: all of its members, hidden unless they all are already.)
+        let cache = world.resource::<PartCache>();
+        let hidden = !cache.row_hidden(part);
+        let parts = cache.visibility_targets(&[part]);
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
             return;
         };
@@ -493,7 +664,15 @@ fn on_part_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&PartRow>, mut command
     });
 }
 
-fn on_group_toggle(ev: On<TreeToggle>, q: Query<&GroupHeader>, mut open: ResMut<GroupsOpen>) {
+fn on_group_toggle(
+    ev: On<TreeToggle>,
+    q: Query<&GroupHeader>,
+    q_composites: Query<(), With<CompositesHeader>>,
+    mut open: ResMut<GroupsOpen>,
+) {
+    if q_composites.contains(ev.entity) {
+        open.composites = !open.composites;
+    }
     if let Ok(g) = q.get(ev.entity) {
         match g.0 {
             PartKind::Solid => open.parts = !open.parts,
@@ -540,7 +719,7 @@ fn on_part_context_menu(
     let name = cache
         .part_name(row.0)
         .map_or_else(|| tr("view-part-fallback-name"), str::to_string);
-    let hidden = cache.is_hidden_part(row.0);
+    let hidden = cache.row_hidden(row.0);
     #[cfg(not(target_arch = "wasm32"))]
     let last_slicer = prefs.0.last_slicer;
     // Add to folder ▸ a new folder or one there is (`crate::part_folders`).
@@ -573,13 +752,22 @@ fn on_part_context_menu(
         .item(MenuItem::new(
             "part-appearance",
             tr("view-part-edit-appearance"),
-        ))
-        .separator()
-        .item(
-            MenuItem::new("part-folder", tr("view-part-add-to-folder"))
-                .icon("folder")
-                .submenu(into),
-        );
+        ));
+    // Configure ▸ its properties (per configuration; `crate::configuration_ui`).
+    let menu = match (doc.as_deref(), el) {
+        (Some(d), Some(e)) if matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }) => menu
+            .item(crate::configuration_ui::configure_property_entries(
+                e,
+                &d.doc.properties,
+                row.0,
+            )),
+        _ => menu,
+    };
+    let menu = menu.separator().item(
+        MenuItem::new("part-folder", tr("view-part-add-to-folder"))
+            .icon("folder")
+            .submenu(into),
+    );
     let menu = if in_folder {
         menu.item(MenuItem::new(
             "part-folder-remove",
@@ -719,6 +907,12 @@ fn on_part_menu_action(
     let part = target.0;
     match ev.item.as_str() {
         "part-rename" => commands.queue(move |world: &mut World| rename_part(world, part)),
+        item if item.starts_with("part-configure-") => {
+            let item = item.to_string();
+            commands.queue(move |world: &mut World| {
+                crate::configuration_ui::configure_property_action(world, part, &item)
+            });
+        }
         "part-folder-new" => commands.queue(move |world: &mut World| {
             let parts = targets(world, part);
             crate::part_folders::new_folder(world, parts);
@@ -757,6 +951,7 @@ fn on_part_menu_action(
             let hidden = ev.item == "part-hide";
             commands.queue(move |world: &mut World| {
                 let parts = targets(world, part);
+                let parts = world.resource::<PartCache>().visibility_targets(&parts);
                 let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
                     return;
                 };

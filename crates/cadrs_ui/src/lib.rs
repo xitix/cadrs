@@ -49,9 +49,11 @@ pub mod icon;
 mod icon_raster;
 pub mod inline_edit;
 pub mod input;
+pub mod jog_slider;
 pub mod list;
 pub mod menu;
 pub mod name_popup;
+pub mod node_graph;
 pub mod path_field;
 pub mod progress;
 pub mod quick_dim;
@@ -114,7 +116,7 @@ pub use dialog::{Dialog, DialogClose, DialogRoot};
 pub use dialog_fields::{
     FieldVariables, NumberField, NumberFieldCancel, NumberFieldCommit, NumberFieldEdit,
     NumberFieldPreview, NumberFieldState, OptionRow, Select, SelectChange, SelectState, Slider,
-    SliderChange, SliderState, form_row,
+    SliderChange, SliderState, Timeline, TimelineLane, form_row,
 };
 pub use dim_edit::{
     DimEdit, DimEditBox, DimEditCancel, DimEditCommit, DimEditField, DimEditPreview,
@@ -148,6 +150,7 @@ pub use input::{
     CaretBlinkOverride, GrowWithText, KeyboardField, TextCancel, TextInput, TextInputField,
     TextSubmit,
 };
+pub use jog_slider::{JogSlider, JogSliderChange, JogSliderState};
 pub use list::{GridItem, ListItem};
 pub use menu::{
     ContextMenuRequested, ContextMenuTarget, Menu, MenuAction, MenuEntry, MenuHeader, MenuItem,
@@ -179,7 +182,9 @@ pub use selection_list::{
 };
 pub use shortcut_key::ShortcutKey;
 pub use spinner::Spinner;
-pub use splitter::{HoverCursor, Splitter, SplitterMoved, horizontal_splitter};
+pub use splitter::{
+    HoverCursor, Splitter, SplitterMoved, horizontal_splitter, left_edge, top_edge,
+};
 pub use style::{ForceState, InheritFg, Selected, StateColors, VisualState, Visuals};
 pub use surface::RenderSurface;
 pub use switch::{Switch, SwitchChange, SwitchState};
@@ -313,10 +318,12 @@ impl Plugin for CadrsUiPlugin {
             .add_plugins(variable_list::VariableListPlugin)
             .add_plugins(file_picker::FilePickerPlugin)
             .add_plugins(radio::RadioPlugin)
+            .add_plugins(jog_slider::JogSliderPlugin)
             .add_plugins(responsive::ResponsivePlugin)
             .add_plugins(progress::ProgressPlugin)
             .add_plugins(entry_list::EntryListPlugin)
             .add_plugins(name_popup::NamePopupPlugin)
+            .add_plugins(node_graph::NodeGraphPlugin)
             .add_plugins((
                 floating_panel::FloatingPanelPlugin,
                 segmented::SegmentedPlugin,

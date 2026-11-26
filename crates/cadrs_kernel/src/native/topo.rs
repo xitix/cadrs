@@ -47,29 +47,31 @@ pub(crate) fn points_in(shell: &Body) -> bool {
 /// when every one says the opposite, else `None` (a thin wall or grazing rays: the volume
 /// decides).
 fn parity_orientation(shell: &Body) -> Option<bool> {
-    parity_orientation_with(
-        shell,
-        shell
-            .faces
-            .iter()
-            .map(|f| super::classify::face_polygons(shell, f))
-            .collect(),
-    )
+    let kept: Vec<_> = shell
+        .faces
+        .iter()
+        .map(|f| super::classify::face_polygons_kept(shell, f))
+        .collect();
+    parity_orientation_with(shell, &kept)
 }
 
-/// [`parity_orientation`] with the faces' polygons made already.
-fn parity_orientation_with(shell: &Body, polys: Vec<Vec<Vec<P2>>>) -> Option<bool> {
-    let cls = super::classify::Classifier::new(shell, &polys);
+/// [`parity_orientation`] with the faces' polygons and their boxes kept
+/// ([`super::classify::face_polygons_kept`]: a body checked after each of many cuts has most of
+/// its faces as the one before had them).
+fn parity_orientation_with(shell: &Body, kept: &[super::classify::KeptPolygons]) -> Option<bool> {
+    let cls = super::classify::Classifier::with_kept(shell, kept);
     let size = shell.bbox().diagonal();
     let mut verdict: Option<bool> = None;
     let mut probes = 0;
     for (fi, f) in shell.faces.iter().enumerate() {
-        if probes == 8 {
+        // (Three probes that agree: a shell's faces are joined each edge once each way, so
+        // they point out together or in together, and one probe not grazing would do.)
+        if probes == 3 {
             break;
         }
         // A point well inside the face's domain: of a grid over its (u, v) box, the one
         // farthest from the loops (by the metric-scaled polygon).
-        let ps = &polys[fi];
+        let ps = &kept[fi].0;
         let (mut lo, mut hi) = (
             P2::new(f64::INFINITY, f64::INFINITY),
             P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -86,11 +88,19 @@ fn parity_orientation_with(shell: &Body, polys: Vec<Vec<Vec<P2>>>) -> Option<boo
         // each loop's polyline, every so many points, at most 48 (a point well inside is all
         // that is sought; the polylines are dense, and which side it lies is asked of them
         // whole).
-        let segs: Vec<(P2, V2, f64)> = ps
+        // (And the loops thinned so, for which grid points lie inside: asked of the whole
+        // polylines only for the point chosen, which keeps clear of them by more than they
+        // were thinned by, or isn't taken.)
+        let thin: Vec<Vec<P2>> = ps
+            .iter()
+            .map(|l| {
+                let step = l.len().div_ceil(48).max(1);
+                l.iter().step_by(step).copied().collect()
+            })
+            .collect();
+        let segs: Vec<(P2, V2, f64)> = thin
             .iter()
             .flat_map(|l| {
-                let step = l.len().div_ceil(48).max(1);
-                let l: Vec<P2> = l.iter().step_by(step).copied().collect();
                 (0..l.len()).map(move |k| {
                     let (a, b) = (l[k], l[(k + 1) % l.len()]);
                     let (a, b) = (P2::new(a.x * mu, a.y * mv), P2::new(b.x * mu, b.y * mv));
@@ -121,8 +131,8 @@ fn parity_orientation_with(shell: &Body, polys: Vec<Vec<Vec<P2>>>) -> Option<boo
                     }
                 }
                 if best.is_none_or(|b| d > b.0) {
-                    let inside = ps.first().is_some_and(|o| point_in_polygon(&uv, o))
-                        && !ps.iter().skip(1).any(|h| point_in_polygon(&uv, h));
+                    let inside = thin.first().is_some_and(|o| point_in_polygon(&uv, o))
+                        && !thin.iter().skip(1).any(|h| point_in_polygon(&uv, h));
                     if inside {
                         best = Some((d, uv));
                     }
@@ -130,6 +140,11 @@ fn parity_orientation_with(shell: &Body, polys: Vec<Vec<Vec<P2>>>) -> Option<boo
             }
         }
         let Some((room, uv)) = best else { continue };
+        if !(ps.first().is_some_and(|o| point_in_polygon(&uv, o))
+            && !ps.iter().skip(1).any(|h| point_in_polygon(&uv, h)))
+        {
+            continue;
+        }
         let normal = f.surf.normal(uv.x, uv.y);
         if !(normal.norm() > 0.5) {
             continue;
@@ -321,6 +336,72 @@ body!(pub);
 #[cfg(not(feature = "testkit"))]
 body!(pub(crate));
 
+/// A set of a body's faces, edges or vertices by index, asked of in one step: `true` at its
+/// members.
+#[derive(Clone, Debug)]
+pub struct Mask(Vec<bool>);
+
+impl Mask {
+    /// The members `on` of `n` things.
+    pub fn of(n: usize, on: &[usize]) -> Self {
+        let mut m = Mask(vec![false; n]);
+        for &i in on {
+            m.insert(i);
+        }
+        m
+    }
+
+    /// Whether `i` is a member (the list's own `contains`, so that either reads the same).
+    pub fn contains(&self, i: &usize) -> bool {
+        self.0.get(*i).copied().unwrap_or(false)
+    }
+
+    /// Makes `i` a member.
+    pub fn insert(&mut self, i: usize) {
+        if let Some(x) = self.0.get_mut(i) {
+            *x = true;
+        }
+    }
+}
+
+/// The faces using each edge of a body ([`Body::edge_faces`]), in one table: `faces[e]` is
+/// edge e's, in the order its faces' loops come to it.
+#[derive(Clone, Debug, Default)]
+pub struct EdgeFaces {
+    /// Where each edge's faces start in `faces` (and, last, their count).
+    start: Vec<u32>,
+    faces: Vec<usize>,
+}
+
+impl EdgeFaces {
+    /// How many edges.
+    pub fn len(&self) -> usize {
+        self.start.len().saturating_sub(1)
+    }
+
+    /// Whether there are no edges.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Each edge's faces, in the edges' order.
+    pub fn iter(&self) -> impl Iterator<Item = &[usize]> + '_ {
+        (0..self.len()).map(move |e| &self[e])
+    }
+
+    /// Edge e's faces, or none for an edge past the table.
+    pub fn get(&self, e: usize) -> Option<&[usize]> {
+        (e < self.len()).then(|| &self[e])
+    }
+}
+
+impl std::ops::Index<usize> for EdgeFaces {
+    type Output = [usize];
+    fn index(&self, e: usize) -> &[usize] {
+        &self.faces[self.start[e] as usize..self.start[e + 1] as usize]
+    }
+}
+
 impl Body {
     /// The vertices.
     pub fn verts(&self) -> &[Vertex] {
@@ -491,6 +572,46 @@ pub fn co_range(e: &Edge, fwd: bool) -> (f64, f64) {
 }
 
 impl Body {
+    /// Drops the edges no face's loop and no wire uses (a revolve's axis line, whose face
+    /// collapsed), renumbering the rest in order.
+    pub fn drop_unused_edges(&mut self) {
+        let mut used = vec![false; self.edges.len()];
+        for c in self.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
+            used[c.edge] = true;
+        }
+        for w in &self.wires {
+            for &(e, _) in &w.edges {
+                used[e] = true;
+            }
+        }
+        if used.iter().all(|&u| u) {
+            return;
+        }
+        let mut map = vec![usize::MAX; self.edges.len()];
+        let mut next = 0;
+        for (i, &u) in used.iter().enumerate() {
+            if u {
+                map[i] = next;
+                next += 1;
+            }
+        }
+        let mut i = 0;
+        self.edges.retain(|_| {
+            i += 1;
+            used[i - 1]
+        });
+        for f in &mut self.faces {
+            for c in f.loops.iter_mut().flatten() {
+                c.edge = map[c.edge];
+            }
+        }
+        for w in &mut self.wires {
+            for e in &mut w.edges {
+                e.0 = map[e.0];
+            }
+        }
+    }
+
     /// Adds a vertex of tolerance [`TOL_MIN`](super::tol::CONFUSION); returns its index.
     pub fn add_vertex(&mut self, p: P3) -> usize {
         self.verts.push(Vertex { p, tol: TOL_MIN });
@@ -538,17 +659,36 @@ impl Body {
         if c.fwd { e.v[1] } else { e.v[0] }
     }
 
-    /// For each edge, the faces using it (a seam lists its face twice).
-    pub fn edge_faces(&self) -> Vec<Vec<usize>> {
-        let mut out = vec![Vec::new(); self.edges.len()];
-        for (fi, f) in self.faces.iter().enumerate() {
-            for l in &f.loops {
-                for c in l {
-                    out[c.edge].push(fi);
-                }
+    /// For each vertex, the edges ending at it, in the edges' order (a closed edge once).
+    pub fn vertex_edges(&self) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); self.verts.len()];
+        for (e, ed) in self.edges.iter().enumerate() {
+            out[ed.v[0]].push(e);
+            if ed.v[1] != ed.v[0] {
+                out[ed.v[1]].push(e);
             }
         }
         out
+    }
+
+    /// For each edge, the faces using it (a seam lists its face twice).
+    pub fn edge_faces(&self) -> EdgeFaces {
+        let mut start = vec![0u32; self.edges.len() + 1];
+        for c in self.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
+            start[c.edge + 1] += 1;
+        }
+        for e in 0..self.edges.len() {
+            start[e + 1] += start[e];
+        }
+        let mut next = start.clone();
+        let mut faces = vec![0usize; start[self.edges.len()] as usize];
+        for (fi, f) in self.faces.iter().enumerate() {
+            for c in f.loops.iter().flatten() {
+                faces[next[c.edge] as usize] = fi;
+                next[c.edge] += 1;
+            }
+        }
+        EdgeFaces { start, faces }
     }
 
     /// Faces of each solid (and the free faces of sheets as a last group).
@@ -649,8 +789,18 @@ impl Body {
     }
 
     /// A box sure to hold the body: its vertices, its edges' exact boxes and its faces' boxes
-    /// (curved faces bulge past their edges).
+    /// (curved faces bulge past their edges). Made once for a body whose boxes are being kept
+    /// ([`keep_boxes`]).
     pub fn bbox(&self) -> Bbox {
+        if let Some(Some(bb)) = kept_box(self, |k| k.all) {
+            return bb;
+        }
+        let bb = self.bbox_made();
+        kept_box(self, |k| k.all = Some(bb));
+        bb
+    }
+
+    fn bbox_made(&self) -> Bbox {
         let mut bb = Bbox::empty();
         for v in &self.verts {
             bb.add(&v.p);
@@ -669,8 +819,22 @@ impl Body {
     }
 
     /// A box sure to hold face `fi`: its edges' exact boxes and its surface's box over the
-    /// rectangle holding its p-curves.
+    /// rectangle holding its p-curves. Made once for a body whose boxes are being kept
+    /// ([`keep_boxes`]).
     pub fn face_bbox(&self, fi: usize) -> Bbox {
+        if let Some(Some(bb)) = kept_box(self, |k| k.faces.get(fi).copied().flatten()) {
+            return bb;
+        }
+        let bb = self.face_bbox_made(fi);
+        kept_box(self, |k| {
+            if let Some(slot) = k.faces.get_mut(fi) {
+                *slot = Some(bb);
+            }
+        });
+        bb
+    }
+
+    fn face_bbox_made(&self, fi: usize) -> Bbox {
         let f = &self.faces[fi];
         let mut bb = Bbox::empty();
         let mut uv = Bbox::empty();
@@ -694,13 +858,7 @@ impl Body {
     /// `faces` lists them; groups ordered by their first face).
     pub fn face_components(&self, faces: &[usize]) -> Vec<Vec<usize>> {
         let mut parent: Vec<usize> = (0..faces.len()).collect();
-        fn root(p: &mut [usize], mut i: usize) -> usize {
-            while p[i] != i {
-                p[i] = p[p[i]];
-                i = p[i];
-            }
-            i
-        }
+        use super::math::set_of as root;
         let mut by_edge: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         for (k, &fi) in faces.iter().enumerate() {
             for c in self.faces[fi].loops.iter().flatten() {
@@ -818,13 +976,13 @@ impl Body {
     /// problems found (empty when valid). [`CheckLevel::Full`] reports everything
     /// [`CheckLevel::Fast`] does and more, never less.
     pub fn check_with(&self, level: CheckLevel) -> Vec<String> {
-        self.check_parts(level, true, None)
+        self.check_parts(level, true, None, None)
     }
 
     /// [`Body::check`] without its last test, the solids' volumes: for a caller that has them
     /// already (a boolean, which computes them to drop empty solids).
     pub fn check_structure(&self) -> Vec<String> {
-        self.check_parts(CheckLevel::Fast, false, None)
+        self.check_parts(CheckLevel::Fast, false, None, None)
     }
 
     /// [`CheckLevel::Full`] for a body made from a valid one by changing the faces `changed`
@@ -833,10 +991,34 @@ impl Body {
     /// p-curve ends on the faces, the faces' domains, faces crossing) on the changed faces and
     /// on the pairs with a changed face; the faces left as they were passed them before.
     pub fn check_changed(&self, changed: &[bool]) -> Vec<String> {
-        self.check_parts(CheckLevel::Full, true, Some(changed))
+        self.check_parts(CheckLevel::Full, true, Some(changed), None)
     }
 
-    fn check_parts(&self, level: CheckLevel, volumes: bool, only: Option<&[bool]>) -> Vec<String> {
+    /// [`Body::check`] of a body a boolean made of a sound one (cut from it, added to it, or
+    /// what it shares with another), `from` that body's [`Body::oriented_face_keys`]. A solid
+    /// that keeps one of its faces as it was, the same way round, points out as it did (the
+    /// face still has the solid behind it and nothing in front, and a closed shell's faces
+    /// all point the way one of them does): its volume's sign isn't asked for again.
+    pub(crate) fn check_cut_from(&self, from: &rustc_hash::FxHashSet<u128>) -> Vec<String> {
+        self.check_parts(CheckLevel::Fast, true, None, Some(from))
+    }
+
+    /// Each face's key for [`Body::check_cut_from`]: what the face is made of
+    /// ([`face_check_key`]) and which way it points.
+    pub(crate) fn oriented_face_keys(&self) -> Vec<u128> {
+        self.faces
+            .iter()
+            .map(|f| oriented(face_check_key(self, f), f.sense))
+            .collect()
+    }
+
+    fn check_parts(
+        &self,
+        level: CheckLevel,
+        volumes: bool,
+        only: Option<&[bool]>,
+        from: Option<&rustc_hash::FxHashSet<u128>>,
+    ) -> Vec<String> {
         let full = level == CheckLevel::Full;
         // The faces the full check's per-face tests cover.
         let fully = |fi: usize| full && only.is_none_or(|c| c.get(fi).copied().unwrap_or(true));
@@ -845,6 +1027,18 @@ impl Body {
             return refs;
         }
         let mut errs = Vec::new();
+        // The faces that passed the fast check's tests of a face on its own before, as they
+        // are now ([`passed_faces`]): those tests aren't made of them again. (A body cut pass
+        // after pass is checked after each, nearly all its faces as the pass before left
+        // them. The full check measures more of a face: it tests them all.)
+        let keys: Vec<u128> = if full {
+            Vec::new()
+        } else {
+            self.faces.iter().map(|f| face_check_key(self, f)).collect()
+        };
+        let passed = passed_faces(&keys);
+        let again = check_compare();
+        let known = |fi: usize| !again && passed.get(fi).copied().unwrap_or(false);
         // The faces' polygons, as the crossings' test makes them: the orientation's again.
         let mut polys: Vec<Option<Vec<Vec<P2>>>> = vec![None; self.faces.len()];
         for (fi, f) in self.faces.iter().enumerate() {
@@ -857,6 +1051,9 @@ impl Body {
                         errs.push(format!(
                             "face {fi} loop {li}: coedge {k} doesn't meet the next"
                         ));
+                    }
+                    if known(fi) {
+                        continue;
                     }
                     // p-curve ends meet in uv (modulo periods).
                     let ea = &self.edges[a.edge];
@@ -905,9 +1102,18 @@ impl Body {
                 }
             }
         }
-        // Each edge ends at its vertices (within their tolerances).
+        // Each edge ends at its vertices (within their tolerances; an edge of a face that
+        // passed before did then: the face's key holds the edge and its vertices).
+        let mut edge_known = vec![false; self.edges.len()];
+        for (fi, f) in self.faces.iter().enumerate() {
+            if known(fi) {
+                for c in f.loops.iter().flatten() {
+                    edge_known[c.edge] = true;
+                }
+            }
+        }
         for (ei, e) in self.edges.iter().enumerate() {
-            if e.degenerate {
+            if e.degenerate || edge_known[ei] {
                 continue;
             }
             for k in 0..2 {
@@ -923,26 +1129,34 @@ impl Body {
         }
         // Loops don't cross themselves in (u, v).
         for (fi, f) in self.faces.iter().enumerate() {
+            if known(fi) {
+                continue;
+            }
             for (li, l) in f.loops.iter().enumerate() {
-                let mut poly: Vec<P2> = Vec::with_capacity(8 * l.len());
-                for c in l {
-                    let e = &self.edges[c.edge];
-                    let (t0, t1) = co_range(e, c.fwd);
-                    // (A straight p-curve's samples are its start's line: the start alone.)
-                    let n = if matches!(c.pc, Curve::Line { .. }) {
-                        1
-                    } else {
-                        8
-                    };
-                    for i in 0..n {
-                        let q = c.pc.point(t0 + (t1 - t0) * i as f64 / n as f64);
-                        poly.push(P2::new(q.x, q.y));
+                let poly_of = |per: usize| {
+                    let mut poly: Vec<P2> = Vec::with_capacity(per * l.len());
+                    for c in l {
+                        let e = &self.edges[c.edge];
+                        let (t0, t1) = co_range(e, c.fwd);
+                        // (A straight p-curve's samples are its start's line: the start alone.)
+                        let n = if matches!(c.pc, Curve::Line { .. }) {
+                            1
+                        } else {
+                            per
+                        };
+                        for i in 0..n {
+                            let q = c.pc.point(t0 + (t1 - t0) * i as f64 / n as f64);
+                            poly.push(P2::new(q.x, q.y));
+                        }
                     }
-                }
+                    poly
+                };
                 // Eight samples a coedge can cut across a tightly curved p-curve: a crossing
                 // they show stands only if the loop's polyline within LOOP_GAP of its p-curves
-                // crosses itself too (the full check's test).
-                if let Some((i, j)) = self_crossing(&poly)
+                // crosses itself too (the full check's test), asked only when 64 samples a
+                // coedge still cross (the full check flattens the face's every loop).
+                if let Some((i, j)) = self_crossing(&poly_of(8))
+                    && self_crossing(&poly_of(64)).is_some()
                     && self
                         .check_face_domain(fi)
                         .iter()
@@ -952,6 +1166,18 @@ impl Body {
                         "face {fi} loop {li} crosses itself in (u, v) (segments {i} and {j})"
                     ));
                 }
+            }
+        }
+        if errs.is_empty() {
+            pass_faces(&keys);
+        } else if again {
+            // (`CADRS_CHECK_COMPARE`: every face was tested; one that passed before must
+            // pass as it did.)
+            for (fi, _) in passed.iter().enumerate().filter(|(_, p)| **p) {
+                assert!(
+                    !errs.iter().any(|e| e.starts_with(&format!("face {fi} "))),
+                    "face {fi} passed the check before and fails it now: {errs:?}"
+                );
             }
         }
         // Each edge of a closed shell is used twice, once each way.
@@ -998,7 +1224,6 @@ impl Body {
             errs.extend(self.check_ends_on_faces(&fully));
             errs.extend(self.check_shells());
             // (Each face's on its own, in parallel; their problems in face order.)
-            use rayon::prelude::*;
             let one = |fi: usize| {
                 if fully(fi) {
                     self.check_face_domain(fi)
@@ -1006,11 +1231,8 @@ impl Body {
                     Vec::new()
                 }
             };
-            let domain: Vec<Vec<String>> = if super::par::threads_for(self.faces.len(), false) {
-                (0..self.faces.len()).into_par_iter().map(one).collect()
-            } else {
-                (0..self.faces.len()).map(one).collect()
-            };
+            let domain: Vec<Vec<String>> =
+                super::par::map(&(0..self.faces.len()).collect::<Vec<usize>>(), |&i| one(i));
             errs.extend(domain.into_iter().flatten());
             if errs.is_empty() {
                 let marked = |f: usize| only.is_none_or(|c| c.get(f).copied().unwrap_or(true));
@@ -1025,30 +1247,57 @@ impl Body {
         if volumes && errs.is_empty() {
             for si in 0..self.solids.len() {
                 let faces = self.solid_faces(si);
+                if let Some(from) = from
+                    && !again
+                    && faces.iter().any(|&fi| {
+                        keys.get(fi)
+                            .is_some_and(|k| from.contains(&oriented(*k, self.faces[fi].sense)))
+                    })
+                {
+                    continue;
+                }
                 let sub = super::kernel::subset(self, &faces, true);
                 // (The subset's faces are the solid's, with their edges as they are: their
                 // polygons the same.)
-                let sp: Vec<Vec<Vec<P2>>> = faces
-                    .iter()
-                    .zip(&sub.faces)
-                    .map(|(&fi, f)| {
-                        polys
-                            .get_mut(fi)
-                            .and_then(Option::take)
-                            .unwrap_or_else(|| super::classify::face_polygons(&sub, f))
-                    })
-                    .collect();
-                if check_compare() {
-                    for (k, f) in sub.faces.iter().enumerate() {
-                        assert_eq!(
-                            sp[k],
-                            super::classify::face_polygons(&sub, f),
-                            "solid {si}: face {k}'s polygons differ from the subset's"
-                        );
+                // (Made here already, or kept from a check of the body this one was cut from.)
+                let mut sp = || -> Vec<super::classify::KeptPolygons> {
+                    let sp: Vec<super::classify::KeptPolygons> = faces
+                        .iter()
+                        .zip(&sub.faces)
+                        .map(|(&fi, f)| match polys.get_mut(fi).and_then(Option::take) {
+                            Some(p) => {
+                                let b = super::classify::poly_boxes(&p, &f.surf);
+                                std::sync::Arc::new((p, b))
+                            }
+                            None => super::classify::face_polygons_kept(&sub, f),
+                        })
+                        .collect();
+                    if check_compare() {
+                        for (k, f) in sub.faces.iter().enumerate() {
+                            assert_eq!(
+                                sp[k].0,
+                                super::classify::face_polygons(&sub, f),
+                                "solid {si}: face {k}'s polygons differ from the subset's"
+                            );
+                        }
                     }
-                }
-                // Ray parity settles the orientation where it can; else the exact volume.
-                if parity_orientation_with(&sub, sp) == Some(true) {
+                    sp
+                };
+                // Ray parity settles the orientation where it can; else the exact volume. (The
+                // volume first where a face is a B-spline of few spans, an extrusion or a surface
+                // of revolution: rays meet those by a search costing more than integrating the
+                // volume's sign, which a many-spanned B-spline's costs more still.)
+                let spans = |k: &[f64]| k.windows(2).filter(|w| w[1] > w[0]).count();
+                let swept = sub.faces.iter().any(|f| {
+                    matches!(
+                        f.surf,
+                        Surface::Extrusion { .. } | Surface::Revolution { .. } | Surface::Nurbs(_)
+                    )
+                }) && sub.faces.iter().all(|f| match &f.surf {
+                    Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
+                    _ => true,
+                });
+                if !swept && parity_orientation_with(&sub, &sp()) == Some(true) {
                     continue;
                 }
                 let v = super::mass::volume_for_sign(&sub);
@@ -1318,24 +1567,48 @@ impl Body {
     /// their curves actually leave (the p-curves they fit, the files' own); gaps beyond `cap`
     /// are left for the check to report.
     pub fn fit_tolerances_searched(&mut self, cap: f64) {
+        self.fit_tolerances_searched_gaps(cap);
+    }
+
+    /// [`Self::fit_tolerances_searched`], giving each face's coedges' gaps (edge, gap; none for
+    /// a degenerate edge), in order: for a caller that raises tolerances further by them. The
+    /// faces are measured in parallel.
+    pub(crate) fn fit_tolerances_searched_gaps(&mut self, cap: f64) -> Vec<Vec<(usize, f64)>> {
         self.fit_tolerances(cap);
-        let mut etol = vec![0.0f64; self.edges.len()];
-        let mut vtol = vec![0.0f64; self.verts.len()];
-        for f in &self.faces {
+        // Each face's coedges' gaps (edge, gap) and its loops' ends' (vertex, distance).
+        type Measured = (Vec<(usize, f64)>, Vec<(usize, f64)>);
+        let measured: Vec<Measured> = super::par::map(&self.faces, |f| {
             let mut surface_key = None;
+            let (mut gaps, mut ends) = (Vec::new(), Vec::new());
             for c in f.loops.iter().flatten() {
                 let e = &self.edges[c.edge];
+                let kept = if e.degenerate {
+                    None
+                } else {
+                    pcurve_kept(e, &c.pc, &f.surf, &mut surface_key, true)
+                };
                 if !e.degenerate {
-                    let gap = pcurve_gap_kept(e, &c.pc, &f.surf, &mut surface_key);
-                    etol[c.edge] = etol[c.edge].max(gap);
+                    let gap = kept.map_or_else(|| pcurve_gap(e, &c.pc, &f.surf), |g| g.searched);
+                    gaps.push((c.edge, gap));
                 }
+                let at = kept.map_or_else(|| pcurve_ends(e, &c.pc, &f.surf), |g| g.ends);
                 for k in 0..2 {
-                    let uv = c.pc.point(e.t[k]);
-                    let d = (f.surf.eval(uv.x, uv.y) - self.verts[e.v[k]].p).norm();
+                    let d = (at[k] - self.verts[e.v[k]].p).norm();
                     if d.is_finite() {
-                        vtol[e.v[k]] = vtol[e.v[k]].max(d);
+                        ends.push((e.v[k], d));
                     }
                 }
+            }
+            (gaps, ends)
+        });
+        let mut etol = vec![0.0f64; self.edges.len()];
+        let mut vtol = vec![0.0f64; self.verts.len()];
+        for (gaps, ends) in &measured {
+            for &(e, g) in gaps {
+                etol[e] = etol[e].max(g);
+            }
+            for &(v, d) in ends {
+                vtol[v] = vtol[v].max(d);
             }
         }
         for (e, d) in self.edges.iter_mut().zip(etol) {
@@ -1348,6 +1621,7 @@ impl Body {
                 v.tol = (d * 1.01).max(TOL_MIN);
             }
         }
+        measured.into_iter().map(|(gaps, _)| gaps).collect()
     }
 }
 
@@ -1369,9 +1643,39 @@ fn curve_issue(c: &Curve) -> Option<String> {
                 && a.is_finite()
                 && b.is_finite()
         }
-        Curve::Nurbs(n) => return n.validate().err().map(|e| e.message()),
+        Curve::Nurbs(n) => {
+            // (A long one found sound stays so for as long as it lives: every check of every
+            // body it is handed on to asked again.)
+            if n.cps.len() >= 8 {
+                let at = std::sync::Arc::as_ptr(n) as usize;
+                if SOUND_CURVES.with(|m| m.borrow().contains_key(&at)) {
+                    return None;
+                }
+                let issue = n.validate().err().map(|e| e.message());
+                if issue.is_none() {
+                    SOUND_CURVES.with(|m| {
+                        let mut m = m.borrow_mut();
+                        if m.len() >= 1 << 16 {
+                            m.clear();
+                        }
+                        m.insert(at, std::sync::Arc::downgrade(n));
+                    });
+                }
+                return issue;
+            }
+            return n.validate().err().map(|e| e.message());
+        }
     };
     (!ok).then(|| "a curve isn't finite".to_string())
+}
+
+thread_local! {
+    /// The long B-spline curves [`curve_issue`] found nothing wrong with, by their addresses,
+    /// each held weakly: an address held so is that curve's and no other's while the entry
+    /// stands, and the curve can't be changed in place.
+    static SOUND_CURVES: std::cell::RefCell<
+        rustc_hash::FxHashMap<usize, std::sync::Weak<super::nurbs::NurbsCurve>>,
+    > = std::cell::RefCell::default();
 }
 
 /// Why a surface can't be evaluated, if it can't.
@@ -1424,18 +1728,20 @@ impl Body {
                 }
             }
         }
+        // (Each coedge's gap as the fit before measured it, where its curves are the same.)
         let mut etol = vec![0.0f64; self.edges.len()];
         for f in &self.faces {
+            let mut surface_key = None;
             for c in f.loops.iter().flatten() {
                 let e = &self.edges[c.edge];
                 if e.degenerate {
                     continue;
                 }
-                for s in [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9] {
-                    let t = e.t[0] + (e.t[1] - e.t[0]) * s;
-                    let uv = c.pc.point(t);
-                    etol[c.edge] = etol[c.edge].max((f.surf.eval(uv.x, uv.y) - e.point(t)).norm());
-                }
+                let gap = match pcurve_kept(e, &c.pc, &f.surf, &mut surface_key, false) {
+                    Some(g) => g.sampled,
+                    None => pcurve_gap_sampled(e, &c.pc, &f.surf),
+                };
+                etol[c.edge] = etol[c.edge].max(gap);
             }
         }
         for (e, d) in self.edges.iter_mut().zip(etol) {
@@ -1703,26 +2009,141 @@ impl Body {
     }
 }
 
-/// [`pcurve_gap`], kept by what it is made from (the edge's curve and range, the p-curve, the
-/// surface: `surface_key`, the surface's own hash, made once per face): a boolean's result fits
-/// every edge's tolerance again, most of them its inputs' edges as they were.
-pub(super) fn pcurve_gap_kept(
+/// What [`Body::check`]'s tests of a face on its own depend on, to the bit: its surface, and of
+/// each coedge its p-curve and way round, its edge's curve, range and tolerance, and the
+/// edge's vertices with theirs.
+fn face_check_key(b: &Body, f: &Face) -> u128 {
+    use std::hash::Hasher;
+    let mut h = super::fingerprint::Key128::new();
+    h.surface(&f.surf);
+    h.write_usize(f.loops.len());
+    for l in &f.loops {
+        h.write_usize(l.len());
+        for c in l {
+            let e = &b.edges[c.edge];
+            h.write_u8(c.fwd as u8 | (e.degenerate as u8) << 1);
+            h.curve(&e.curve);
+            h.f64s(&[e.t[0], e.t[1], e.tol]);
+            h.curve(&c.pc);
+            for v in e.v {
+                match b.verts.get(v) {
+                    Some(v) => {
+                        h.f64s(v.p.coords.as_slice());
+                        h.f64s(&[v.tol]);
+                    }
+                    None => h.write_u8(0xEE),
+                }
+            }
+        }
+    }
+    h.key()
+}
+
+/// A face's key ([`face_check_key`]) with the way it points.
+fn oriented(key: u128, sense: bool) -> u128 {
+    if sense { key } else { !key }
+}
+
+/// The faces, by [`face_check_key`], that passed the fast check's tests of a face on its own:
+/// two generations of at most `PASSED` each.
+#[derive(Default)]
+struct Passed {
+    new: rustc_hash::FxHashSet<u128>,
+    old: rustc_hash::FxHashSet<u128>,
+}
+
+const PASSED: usize = 1 << 19;
+
+static PASSED_FACES: std::sync::LazyLock<std::sync::Mutex<Passed>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Which of the faces of these keys passed before.
+fn passed_faces(keys: &[u128]) -> Vec<bool> {
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let mut p = PASSED_FACES.lock().unwrap_or_else(|e| e.into_inner());
+    keys.iter()
+        .map(|k| {
+            p.new.contains(k) || {
+                // (Still in use: into the generation being filled.)
+                let was = p.old.remove(k);
+                if was {
+                    p.new.insert(*k);
+                }
+                was
+            }
+        })
+        .collect()
+}
+
+/// The faces of these keys passed.
+fn pass_faces(keys: &[u128]) {
+    if keys.is_empty() {
+        return;
+    }
+    let mut p = PASSED_FACES.lock().unwrap_or_else(|e| e.into_inner());
+    for k in keys {
+        if p.new.len() >= PASSED {
+            p.old = std::mem::take(&mut p.new);
+        }
+        p.new.insert(*k);
+    }
+}
+
+/// What a tolerance fit measures of a coedge, kept by what it is made from ([`pcurve_kept`]).
+#[derive(Clone, Copy)]
+pub(super) struct KeptGap {
+    /// [`pcurve_gap_sampled`].
+    pub sampled: f64,
+    /// [`pcurve_gap`], once asked for (NaN before).
+    pub searched: f64,
+    /// The surface at the p-curve's ends (the edge's range's).
+    pub ends: [P3; 2],
+}
+
+/// The distance between edge `e`'s curve and its p-curve `pc` on `surf` at seven points along
+/// it, the largest: what [`Body::fit_tolerances`] raises an edge's tolerance to.
+pub(super) fn pcurve_gap_sampled(e: &Edge, pc: &Curve, surf: &Surface) -> f64 {
+    let mut gap = 0.0f64;
+    for s in [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9] {
+        let t = e.t[0] + (e.t[1] - e.t[0]) * s;
+        let uv = pc.point(t);
+        gap = gap.max((surf.eval(uv.x, uv.y) - e.point(t)).norm());
+    }
+    gap
+}
+
+/// The surface at the ends of `e`'s p-curve `pc`.
+pub(super) fn pcurve_ends(e: &Edge, pc: &Curve, surf: &Surface) -> [P3; 2] {
+    [0, 1].map(|k| {
+        let uv = pc.point(e.t[k]);
+        surf.eval(uv.x, uv.y)
+    })
+}
+
+/// A coedge's gaps and ends, kept by what they are made from (the edge's curve and range, the
+/// p-curve, the surface: `surface_key`, the surface's own hash, made once per face): a
+/// boolean's result fits every edge's tolerance again, most of them its inputs' edges as they
+/// were. With the gap searched for ([`pcurve_gap`]) when `searched`. None for a line on a
+/// plane, which costs less to measure than to look up.
+pub(super) fn pcurve_kept(
     e: &Edge,
     pc: &Curve,
     surf: &Surface,
     surface_key: &mut Option<u128>,
-) -> f64 {
+    searched: bool,
+) -> Option<KeptGap> {
     use std::hash::Hasher;
-    /// Two generations of at most this many gaps each.
+    /// Two generations of at most this many coedges each.
     const KEPT: usize = 1 << 18;
     #[derive(Default)]
     struct Kept {
-        new: rustc_hash::FxHashMap<u128, f64>,
-        old: rustc_hash::FxHashMap<u128, f64>,
+        new: rustc_hash::FxHashMap<u128, KeptGap>,
+        old: rustc_hash::FxHashMap<u128, KeptGap>,
     }
     static KEPT_GAPS: std::sync::LazyLock<std::sync::Mutex<Kept>> =
         std::sync::LazyLock::new(Default::default);
-    // (A line on a plane takes two points: no key.)
     if matches!(
         (&e.curve, pc, surf),
         (
@@ -1731,7 +2152,7 @@ pub(super) fn pcurve_gap_kept(
             Surface::Plane { .. }
         )
     ) {
-        return pcurve_gap(e, pc, surf);
+        return None;
     }
     let sk = *surface_key.get_or_insert_with(|| {
         let mut h = super::fingerprint::Key128::new();
@@ -1753,15 +2174,45 @@ pub(super) fn pcurve_gap_kept(
             }),
         }
     };
-    known.unwrap_or_else(|| {
-        let gap = pcurve_gap(e, pc, surf);
-        let mut k = KEPT_GAPS.lock().unwrap_or_else(|e| e.into_inner());
-        if k.new.len() >= KEPT {
-            k.old = std::mem::take(&mut k.new);
-        }
-        k.new.insert(key, gap);
-        gap
-    })
+    if let Some(g) = known
+        && !(searched && g.searched.is_nan())
+    {
+        return Some(g);
+    }
+    let made = match known {
+        Some(g) => KeptGap {
+            searched: pcurve_gap(e, pc, surf),
+            ..g
+        },
+        None => KeptGap {
+            sampled: pcurve_gap_sampled(e, pc, surf),
+            searched: if searched {
+                pcurve_gap(e, pc, surf)
+            } else {
+                f64::NAN
+            },
+            ends: pcurve_ends(e, pc, surf),
+        },
+    };
+    let mut k = KEPT_GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    if k.new.len() >= KEPT {
+        k.old = std::mem::take(&mut k.new);
+    }
+    k.new.insert(key, made);
+    Some(made)
+}
+
+/// [`pcurve_gap`], kept ([`pcurve_kept`]).
+pub(super) fn pcurve_gap_kept(
+    e: &Edge,
+    pc: &Curve,
+    surf: &Surface,
+    surface_key: &mut Option<u128>,
+) -> f64 {
+    match pcurve_kept(e, pc, surf, surface_key, true) {
+        Some(g) => g.searched,
+        None => pcurve_gap(e, pc, surf),
+    }
 }
 
 /// The largest distance between edge `e`'s curve and its p-curve `pc` on `surf` (infinite if
@@ -2082,7 +2533,7 @@ fn flatten(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: f64,
 /// and panics where they disagree (for the gate, to show a faster check is as strict).
 pub(crate) fn check_compare() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CADRS_CHECK_COMPARE").is_some())
+    *ON.get_or_init(|| crate::native::env_flag!("CADRS_CHECK_COMPARE"))
 }
 
 /// [`flatten`] as it was (each span sampled afresh), for `CADRS_CHECK_COMPARE`: the domain
@@ -3320,5 +3771,113 @@ mod tests {
             b.check(),
             vec!["solid 0 encloses a volume of -6.000e3 (its faces point in)".to_string()]
         );
+    }
+}
+
+/// A body whose boxes are being kept on this thread, and those made so far.
+struct KeptBody {
+    body: *const Body,
+    all: Option<Bbox>,
+    faces: Vec<Option<Bbox>>,
+}
+
+thread_local! {
+    /// The bodies whose boxes are kept on this thread ([`keep_boxes`]), innermost last.
+    static KEPT_BOXES: std::cell::RefCell<Vec<KeptBody>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What `f` makes of `body`'s kept boxes, if they are being kept.
+fn kept_box<R>(body: &Body, f: impl FnOnce(&mut KeptBody) -> R) -> Option<R> {
+    KEPT_BOXES.with(|k| {
+        let mut k = k.borrow_mut();
+        k.iter_mut()
+            .rev()
+            .find(|e| std::ptr::eq(e.body, body))
+            .map(f)
+    })
+}
+
+/// While it lives, [`Body::bbox`] and [`Body::face_bbox`] of the bodies it was made for are
+/// made once on this thread ([`keep_boxes`]).
+pub(crate) struct KeptBoxes<'a> {
+    kept: usize,
+    /// (The bodies stay borrowed, so none of them changes or moves while its boxes are kept;
+    /// and the keeping ends on the thread it began on.)
+    _bodies: std::marker::PhantomData<(&'a Body, *const ())>,
+}
+
+impl Drop for KeptBoxes<'_> {
+    fn drop(&mut self) {
+        KEPT_BOXES.with(|k| {
+            let mut k = k.borrow_mut();
+            let left = k.len().saturating_sub(self.kept);
+            k.truncate(left);
+        });
+    }
+}
+
+/// A body's box and each of its faces' ([`Body::boxes`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Boxes {
+    pub all: Bbox,
+    pub faces: Vec<Bbox>,
+}
+
+impl Body {
+    /// [`Body::bbox`] and every [`Body::face_bbox`], each edge's box made once.
+    pub(crate) fn boxes(&self) -> Boxes {
+        let _kept = keep_boxes(&[self]);
+        let faces = (0..self.faces.len()).map(|f| self.face_bbox(f)).collect();
+        Boxes {
+            all: self.bbox(),
+            faces,
+        }
+    }
+}
+
+/// [`keep_boxes`] of a body whose boxes are made already (`made`, [`Body::boxes`] of it or of
+/// the body it is a copy of): none is made again while the guard lives.
+pub(crate) fn keep_boxes_made<'a>(body: &'a Body, made: &Boxes) -> KeptBoxes<'a> {
+    let kept = KEPT_BOXES.with(|k| {
+        let mut k = k.borrow_mut();
+        if made.faces.len() != body.faces.len() || k.iter().any(|e| std::ptr::eq(e.body, body)) {
+            return 0;
+        }
+        k.push(KeptBody {
+            body,
+            all: Some(made.all),
+            faces: made.faces.iter().copied().map(Some).collect(),
+        });
+        1
+    });
+    KeptBoxes {
+        kept,
+        _bodies: std::marker::PhantomData,
+    }
+}
+
+/// Keeps the boxes of `bodies` on this thread until the returned guard is dropped: an
+/// operation asks for a body's box, and its faces', many times over (each a pass over every
+/// edge, a B-spline edge's by its poles), and a body borrowed for the operation's length gives
+/// the same each time. Guards end in the order opposite to the one they began in.
+pub(crate) fn keep_boxes<'a>(bodies: &[&'a Body]) -> KeptBoxes<'a> {
+    let kept = KEPT_BOXES.with(|k| {
+        let mut k = k.borrow_mut();
+        let mut kept = 0;
+        for &b in bodies {
+            if !k.iter().any(|e| std::ptr::eq(e.body, b)) {
+                k.push(KeptBody {
+                    body: b,
+                    all: None,
+                    faces: vec![None; b.faces.len()],
+                });
+                kept += 1;
+            }
+        }
+        kept
+    });
+    KeptBoxes {
+        kept,
+        _bodies: std::marker::PhantomData,
     }
 }

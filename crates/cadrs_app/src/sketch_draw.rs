@@ -85,6 +85,7 @@ impl Plugin for SketchDrawPlugin {
                     sync_gizmo_layers,
                     draw_sketches,
                     sync_fills,
+                    sync_hover_fill,
                     draw_list_hovered_sketch,
                 )
                     .chain()
@@ -1518,7 +1519,7 @@ fn draw_sketches(
         new_overlay.glyphs = glyphs;
         // Dimensions (a dragged label where it is being dragged to).
         // Dimension values knock out what is under them: the region fill, or the plane.
-        let plane_half = session.as_ref().map(|s| s.plane_extent);
+        let plane_rect = session.as_ref().map(|s| (s.plane_center, s.plane_extent));
         let regs: &[cadrs_sketch::Region] =
             if sketch.dimensions.is_empty() && dim_tool.preview.is_none() {
                 &[]
@@ -1529,9 +1530,9 @@ fn draw_sketches(
             if regs.iter().any(|r| r.contains(p)) {
                 fill()
             } else {
-                knockout(
-                    plane_half.is_some_and(|h| p.x.abs() <= h.x as f64 && p.y.abs() <= h.y as f64),
-                )
+                knockout(plane_rect.is_some_and(|(c, h)| {
+                    (p.x - c.x as f64).abs() <= h.x as f64 && (p.y - c.y as f64).abs() <= h.y as f64
+                }))
             }
         };
         for (k, d) in &sketch.dimensions {
@@ -1569,7 +1570,7 @@ fn draw_sketches(
                     if editing {
                         l.text.clear();
                     }
-                    l.variable = !editing && sketch.expression(k).is_some();
+                    l.variable = !editing && sketch.variable_expression(k).is_some();
                 }
                 new_overlay.dims.push(crate::sketch_dimension::DimLabel {
                     id: k,
@@ -3278,6 +3279,68 @@ fn sync_fills(
         cache.outlined.remove(&k);
         if let Some((_, _, e, _)) = cache.fills.remove(&k) {
             commands.entity(e).try_despawn();
+        }
+    }
+}
+
+/// The tint over the closed regions of the sketch under the pointer in the view.
+#[derive(Component)]
+struct SketchHoverFill;
+
+/// The hovered sketch's closed regions: a light blue tint (10 %) over its fill, drawn with its
+/// fill's mesh, as its lines are drawn in [`crate::parts::SKETCH_HOVER_REST`].
+#[allow(clippy::type_complexity)]
+fn sync_hover_fill(
+    highlight: Res<crate::viewport::PlaneHighlight>,
+    cache: Res<FillCache>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &mut Mesh3d, &mut Visibility, &RenderLayers), With<SketchHoverFill>>,
+    mut commands: Commands,
+) {
+    let target = highlight.viewport.and_then(|p| p.sketch()).and_then(|f| {
+        let (.., mesh) = cache.fills.get(&f)?;
+        let layer = cache
+            .layers
+            .get(&f)
+            .copied()
+            .unwrap_or(crate::viewport::OCCLUDED_LAYER);
+        Some((mesh.clone(), layer))
+    });
+    let Some((e, mut mesh, mut vis, layers)) = q.single_mut().ok() else {
+        let Some((mesh, layer)) = target else { return };
+        let material = materials.add(StandardMaterial {
+            base_color: crate::parts::SKETCH_HOVER_REST.with_alpha(0.1),
+            unlit: true,
+            cull_mode: None,
+            double_sided: true,
+            alpha_mode: AlphaMode::Blend,
+            // Over the sketch's own fill.
+            depth_bias: FILL_BIAS + 1.0,
+            ..default()
+        });
+        commands.spawn((
+            Name::new("sketch-hover-fill"),
+            SketchHoverFill,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::IDENTITY,
+            RenderLayers::layer(layer),
+            DespawnOnExit(AppState::Document),
+        ));
+        return;
+    };
+    match target {
+        Some((handle, layer)) => {
+            if mesh.0 != handle {
+                mesh.0 = handle;
+            }
+            if !layers.intersects(&RenderLayers::layer(layer)) {
+                commands.entity(e).insert(RenderLayers::layer(layer));
+            }
+            vis.set_if_neq(Visibility::Inherited);
+        }
+        None => {
+            vis.set_if_neq(Visibility::Hidden);
         }
     }
 }
