@@ -134,9 +134,11 @@ Save this as `host.html` in the directory served on port 5173:
 <p id="status">Loading CADRS…</p>
 <button id="new" disabled>Create new CADRS document</button>
 <button id="step" disabled>Import STEP</button>
+<button id="solidcraft-open" disabled>Import SolidCraft JSON</button>
 <button id="open" disabled>Open .cadrs</button>
 <button id="save" disabled>Save .cadrs bytes</button>
 <button id="export" disabled>Export STEP bytes</button>
+<button id="solidcraft-export" disabled>Export SolidCraft JSON</button>
 <pre id="result"></pre>
 <iframe id="cadrs" title="CADRS" style="width:100%;height:75vh;border:0"></iframe>
 
@@ -250,6 +252,16 @@ document.querySelector("#step").onclick = () => run(async () => {
   });
 });
 
+document.querySelector("#solidcraft-open").onclick = () => run(async () => {
+  const file = await chooseFile(".json");
+  if (!file) return { cancelled: true };
+  const key = newKey();
+  return request("import-solidcraft-json", key, {
+    name: file.name,
+    bytes: await file.arrayBuffer(),
+  });
+});
+
 document.querySelector("#open").onclick = () => run(async () => {
   const file = await chooseFile(".cadrs");
   if (!file) return { cancelled: true };
@@ -285,6 +297,19 @@ document.querySelector("#export").onclick = () => run(async () => {
     downloaded: true,
   };
 });
+
+document.querySelector("#solidcraft-export").onclick = () => run(async () => {
+  if (!documentKey) throw new Error("Create or open a document first.");
+  const response = await request("export-solidcraft-json", documentKey);
+  download(response.result);
+  return {
+    op: response.op,
+    name: response.result.name,
+    mimeType: response.result.mimeType,
+    bytes: response.result.bytes.byteLength,
+    downloaded: true,
+  };
+});
 </script>
 ```
 
@@ -303,6 +328,12 @@ document.querySelector("#export").onclick = () => run(async () => {
 5. Save both outputs separately with **Save .cadrs bytes** and **Export STEP bytes**. To verify
    continued editing, click **Open .cadrs** and choose the saved native file. This reopens the
    CADRS document with its native edit history.
+6. With a CADRS tab containing parts, click **Export SolidCraft JSON**. The download is a valid
+   SolidCraft plain-JSON design with an embedded STEP Import feature; it transfers geometry, not
+   CADRS feature history. To test the reverse direction, import that file with **Import
+   SolidCraft JSON**. Import accepts the current `solidcraft/21` format when its only active
+   feature is an embedded STEP Import; it reports an error for other feature timelines instead
+   of guessing how to translate them.
 
 Responses echo `requestId`, `op`, and `documentKey`. Success has `ok: true` and `result`; errors
 have `ok: false` and an `error` message. Export `result` contains `name`, `mimeType`, and `bytes`.

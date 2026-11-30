@@ -42,10 +42,18 @@ struct ActiveApiDocument(Option<(String, DocumentId)>);
 #[derive(Component)]
 struct StepImport {
     request_id: String,
+    response_op: String,
     document_key: String,
     file_name: String,
     data: String,
+    document_name: Option<String>,
     pending: PendingJob<Result<cadrs_core::import::ImportPlan, String>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ApiExportFormat {
+    Step,
+    SolidCraftJson,
 }
 
 struct Request {
@@ -83,7 +91,10 @@ fn request(value: &JsValue) -> Result<Request, String> {
         return Err("File name is too long".into());
     }
     let bytes = if let Some(value) = property(value, "bytes") {
-        if !matches!(op.as_str(), "open-cadrs" | "import-step") {
+        if !matches!(
+            op.as_str(),
+            "open-cadrs" | "import-step" | "import-solidcraft-json"
+        ) {
             return Err("This operation does not accept bytes".into());
         }
         if !value.is_instance_of::<ArrayBuffer>() {
@@ -188,7 +199,13 @@ fn poll_host_requests(world: &mut World) {
         if import_in_progress
             && matches!(
                 parsed.op.as_str(),
-                "create-new" | "open-cadrs" | "import-step" | "save-cadrs" | "export-step"
+                "create-new"
+                    | "open-cadrs"
+                    | "import-step"
+                    | "import-solidcraft-json"
+                    | "save-cadrs"
+                    | "export-step"
+                    | "export-solidcraft-json"
             )
         {
             respond(
@@ -284,6 +301,50 @@ fn handle_request(world: &mut World, request: Request) {
                 document_key: key,
                 file_name,
                 data,
+                document_name: None,
+                pending,
+                response_op: op,
+            });
+        }
+        "import-solidcraft-json" => {
+            let Some(bytes) = bytes else {
+                return respond(
+                    &id,
+                    &op,
+                    &key,
+                    Err("Missing SolidCraft JSON bytes".into()),
+                    None,
+                );
+            };
+            let json = match String::from_utf8(bytes) {
+                Ok(json) => json,
+                Err(error) => {
+                    return respond(
+                        &id,
+                        &op,
+                        &key,
+                        Err(format!("SolidCraft JSON must be UTF-8: {error}")),
+                        None,
+                    );
+                }
+            };
+            let imported = match cadrs_core::solidcraft_json::read_step_import(&json) {
+                Ok(imported) => imported,
+                Err(error) => return respond(&id, &op, &key, Err(error), None),
+            };
+            let file_name = safe_file_name(&imported.file_name);
+            let data = imported.step;
+            let pending = cadrs_core::rebuild::exchange::plan_import(
+                ImportFormat::Step,
+                data.as_bytes().to_vec(),
+            );
+            world.spawn(StepImport {
+                request_id: id,
+                response_op: op,
+                document_key: key,
+                file_name,
+                data,
+                document_name: Some(imported.document_name),
                 pending,
             });
         }
@@ -331,6 +392,18 @@ fn handle_request(world: &mut World, request: Request) {
             if let Err(error) =
                 crate::export_dialog::start_api_step_export(world, id.clone(), key.clone())
             {
+                respond(&id, &op, &key, Err(error), None);
+            }
+        }
+        "export-solidcraft-json" => {
+            if !matches_active_key(world, &id, &op, &key) {
+                return;
+            }
+            if let Err(error) = crate::export_dialog::start_api_solidcraft_json_export(
+                world,
+                id.clone(),
+                key.clone(),
+            ) {
                 respond(&id, &op, &key, Err(error), None);
             }
         }
@@ -415,7 +488,7 @@ fn finish_step_imports(world: &mut World) {
             Err(error) => {
                 respond(
                     &import.request_id,
-                    "import-step",
+                    &import.response_op,
                     &import.document_key,
                     Err(error),
                     None,
@@ -435,12 +508,16 @@ fn finish_step_imports(world: &mut World) {
             how,
             ImportIds::fresh(),
         );
+        let mut doc = doc;
+        if let Some(name) = &import.document_name {
+            doc.name.clone_from(name);
+        }
         match store_new_document(world, doc) {
             Ok((name, _)) => {
                 set_active_key(world, import.document_key.clone());
                 respond(
                     &import.request_id,
-                    "import-step",
+                    &import.response_op,
                     &import.document_key,
                     Ok(None),
                     Some(&name),
@@ -448,7 +525,7 @@ fn finish_step_imports(world: &mut World) {
             }
             Err(error) => respond(
                 &import.request_id,
-                "import-step",
+                &import.response_op,
                 &import.document_key,
                 Err(error),
                 None,
@@ -457,20 +534,39 @@ fn finish_step_imports(world: &mut World) {
     }
 }
 
-pub(crate) fn respond_step_export(
+pub(crate) fn respond_api_export(
     request_id: &str,
     document_key: &str,
+    format: ApiExportFormat,
     result: Result<Vec<u8>, String>,
     name: &str,
 ) {
-    match result {
-        Ok(bytes) => respond(
-            request_id,
+    let (op, file) = match format {
+        ApiExportFormat::Step => (
             "export-step",
-            document_key,
-            Ok(Some((name.into(), "model/step".into(), bytes))),
-            None,
+            result.map(|bytes| Some((name.into(), "model/step".into(), bytes))),
         ),
-        Err(error) => respond(request_id, "export-step", document_key, Err(error), None),
+        ApiExportFormat::SolidCraftJson => (
+            "export-solidcraft-json",
+            result.and_then(|bytes| {
+                let step = String::from_utf8(bytes)
+                    .map_err(|error| format!("STEP export was not UTF-8: {error}"))?;
+                let document_name = Path::new(name)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("CADRS design");
+                cadrs_core::solidcraft_json::write_step_import(document_name, &step).map(|json| {
+                    Some((
+                        format!("{document_name}.json"),
+                        "application/json".into(),
+                        json.into_bytes(),
+                    ))
+                })
+            }),
+        ),
+    };
+    match file {
+        Ok(file) => respond(request_id, op, document_key, Ok(file), None),
+        Err(error) => respond(request_id, op, document_key, Err(error), None),
     }
 }

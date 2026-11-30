@@ -173,6 +173,7 @@ struct ApiStepExport {
     pending: Option<PendingJob<Result<Vec<ExportFile>, String>>>,
     request_id: String,
     document_key: String,
+    format: crate::web_api::ApiExportFormat,
     file_name: String,
     document_id: DocumentId,
     element_id: ElementId,
@@ -186,6 +187,35 @@ pub(crate) fn start_api_step_export(
     world: &mut World,
     request_id: String,
     document_key: String,
+) -> Result<(), String> {
+    start_api_export(
+        world,
+        request_id,
+        document_key,
+        crate::web_api::ApiExportFormat::Step,
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn start_api_solidcraft_json_export(
+    world: &mut World,
+    request_id: String,
+    document_key: String,
+) -> Result<(), String> {
+    start_api_export(
+        world,
+        request_id,
+        document_key,
+        crate::web_api::ApiExportFormat::SolidCraftJson,
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn start_api_export(
+    world: &mut World,
+    request_id: String,
+    document_key: String,
+    format: crate::web_api::ApiExportFormat,
 ) -> Result<(), String> {
     let active = world
         .get_resource::<ActiveDocument>()
@@ -203,11 +233,16 @@ pub(crate) fn start_api_step_export(
     let document_id = active.doc.id;
     let element_id = element.id;
     let expected_features = (!assembly).then(|| element.active_features());
-    let file_name = format!("{}.step", cadrs_core::export::sanitize(&name));
+    let extension = match format {
+        crate::web_api::ApiExportFormat::Step => "step",
+        crate::web_api::ApiExportFormat::SolidCraftJson => "json",
+    };
+    let file_name = format!("{}.{}", cadrs_core::export::sanitize(&name), extension);
     world.spawn(ApiStepExport {
         pending: None,
         request_id,
         document_key,
+        format,
         file_name,
         document_id,
         element_id,
@@ -245,9 +280,10 @@ fn finish_api_step_exports(world: &mut World) {
                     }
                     Ok(file.bytes)
                 });
-            crate::web_api::respond_step_export(
+            crate::web_api::respond_api_export(
                 &job.request_id,
                 &job.document_key,
+                job.format,
                 result,
                 &job.file_name,
             );
@@ -260,7 +296,16 @@ fn finish_api_step_exports(world: &mut World) {
         if job.pending.is_some() {
             continue;
         }
-        let (request_id, document_key, document_id, element_id, expected_features, source, frame) = (
+        let (
+            request_id,
+            document_key,
+            document_id,
+            element_id,
+            expected_features,
+            source,
+            frame,
+            format,
+        ) = (
             job.request_id.clone(),
             job.document_key.clone(),
             job.document_id,
@@ -268,12 +313,14 @@ fn finish_api_step_exports(world: &mut World) {
             job.expected_features.clone(),
             job.source.clone(),
             job.frames,
+            job.format,
         );
         if frame >= 1800 {
             world.despawn(entity);
-            crate::web_api::respond_step_export(
+            crate::web_api::respond_api_export(
                 &request_id,
                 &document_key,
+                format,
                 Err("Timed out waiting for the active tab to rebuild".into()),
                 "",
             );
@@ -287,9 +334,10 @@ fn finish_api_step_exports(world: &mut World) {
         }
         let Some(active) = world.get_resource::<ActiveDocument>() else {
             world.despawn(entity);
-            crate::web_api::respond_step_export(
+            crate::web_api::respond_api_export(
                 &request_id,
                 &document_key,
+                format,
                 Err("The active document was closed".into()),
                 "",
             );
@@ -297,9 +345,10 @@ fn finish_api_step_exports(world: &mut World) {
         };
         let Some(element) = active.active_element() else {
             world.despawn(entity);
-            crate::web_api::respond_step_export(
+            crate::web_api::respond_api_export(
                 &request_id,
                 &document_key,
+                format,
                 Err("The active tab was closed".into()),
                 "",
             );
@@ -307,9 +356,10 @@ fn finish_api_step_exports(world: &mut World) {
         };
         if active.doc.id != document_id || element.id != element_id {
             world.despawn(entity);
-            crate::web_api::respond_step_export(
+            crate::web_api::respond_api_export(
                 &request_id,
                 &document_key,
+                format,
                 Err("The active document or tab changed during STEP export".into()),
                 "",
             );
@@ -335,9 +385,10 @@ fn finish_api_step_exports(world: &mut World) {
             Ok(items) if !items.is_empty() => items,
             Ok(_) => {
                 world.despawn(entity);
-                crate::web_api::respond_step_export(
+                crate::web_api::respond_api_export(
                     &request_id,
                     &document_key,
+                    format,
                     Err("The active tab has no parts to export".into()),
                     "",
                 );
@@ -345,7 +396,13 @@ fn finish_api_step_exports(world: &mut World) {
             }
             Err(error) => {
                 world.despawn(entity);
-                crate::web_api::respond_step_export(&request_id, &document_key, Err(error), "");
+                crate::web_api::respond_api_export(
+                    &request_id,
+                    &document_key,
+                    format,
+                    Err(error),
+                    "",
+                );
                 continue;
             }
         };

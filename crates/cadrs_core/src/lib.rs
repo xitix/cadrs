@@ -72,6 +72,7 @@ pub mod simulation;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod slicer;
 pub mod solid;
+pub mod solidcraft_json;
 pub mod store;
 pub mod studio;
 pub mod surfacing;

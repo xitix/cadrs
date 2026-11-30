@@ -38,13 +38,21 @@ Supported operations:
 | `create-new` | `name` (optional) | `documentName` |
 | `open-cadrs` | `name`, `bytes` | `documentName` |
 | `import-step` | `name`, `bytes` | `documentName` |
+| `import-solidcraft-json` | `bytes` | `documentName` |
 | `save-cadrs` | — | `name`, `mimeType`, `bytes` |
 | `export-step` | — | `name`, `mimeType`, `bytes` |
+| `export-solidcraft-json` | — | `name`, `mimeType`, `bytes` |
 
 `create-new` starts a blank native CADRS document. `import-step` converts a STEP file into a new
 CADRS document, retaining assembly structure when present. Save its `.cadrs` output and reopen it
 with `open-cadrs` to continue editing with the CADRS feature history intact. STEP is an
 interchange/export format and does not preserve that feature history.
+
+SolidCraft JSON exchange is geometry-only: `export-solidcraft-json` wraps the active tab's STEP
+export in a SolidCraft plain-JSON design with one embedded Import feature. `import-solidcraft-json`
+accepts that same current-format design shape (one active Import feature with embedded STEP data);
+other SolidCraft feature timelines are refused rather than translated approximately. Keep the
+`.cadrs` package when the CADRS feature history is needed.
 
 For a host save, request both `save-cadrs` and `export-step` for the same `documentKey`, correlate
 their responses by `requestId`, and store both outputs as one host-managed document version. The

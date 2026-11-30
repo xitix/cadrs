@@ -28,6 +28,7 @@ cadrs_eda.workspace = true
 cadrs_sheetmetal.workspace = true
 nalgebra.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 uuid.workspace = true
 ron.workspace = true
 blake3.workspace = true
@@ -51,7 +52,6 @@ rustc-hash.workspace = true
 [dev-dependencies]
 tempfile = "3"
 tiny-skia.workspace = true
-serde_json.workspace = true
 
 # Its own executable is the kernel process it starts (`rebuild::process`), so it has a `main`.
 [[test]]
