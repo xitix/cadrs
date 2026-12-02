@@ -47,7 +47,7 @@ pub(crate) fn pc_from(s: &Surface, e: &Edge, fwd: bool, at: Option<P2>) -> Curve
 /// edge along the seam has a p-curve at either end of the range, and only one continues the
 /// chain). None otherwise.
 fn own_pc(s: &Surface, e: &Edge, c: &Coedge, at: Option<P2>) -> Option<Curve> {
-    let allowed = e.tol.max(tol::POINT);
+    let allowed = e.tol.max(tol::point());
     let on = (0..=8).all(|i| {
         let t = e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 8.0;
         let uv = c.pc.point(t);
@@ -85,9 +85,17 @@ fn own_pc(s: &Surface, e: &Edge, c: &Coedge, at: Option<P2>) -> Option<Curve> {
 /// The p-curve on `s` of a chain's first coedge, in the chart round `center` (its start the
 /// nearest of the surface's periods to it): the coedge's own where it is a fitted one that
 /// still puts `s` on its edge ([`own_pc`]), else fitted anew.
+/// Whether coedge `c`'s own p-curve of `e` is worth keeping over a new one ([`own_pc`] then
+/// checks it still lies on the edge): a fitted one, or a line under a B-spline edge (a screw's
+/// path on a cylinder about its axis: its helix, exactly), which a new one would be a fit for.
+fn kept_pc(c: &Coedge, e: &Edge) -> bool {
+    matches!(c.pc, Curve::Nurbs(_))
+        || (matches!(c.pc, Curve::Line { .. }) && matches!(e.curve, Curve::Nurbs(_)))
+}
+
 fn first_pc(s: &Surface, b: &Body, c: &Coedge, center: P2) -> Curve {
     let e = &b.edges[c.edge];
-    if matches!(c.pc, Curve::Nurbs(_))
+    if kept_pc(c, e)
         && !e.degenerate
         && !super::env_flag!("CADRS_NO_PC_REUSE")
         && let Some(pc) = own_pc(s, e, c, None)
@@ -122,7 +130,7 @@ fn chain_pc(s: &Surface, b: &Body, c: &Coedge, at: Option<P2>) -> Curve {
         // and starts where the chain is: faces merged on one surface keep the p-curves
         // their edges had on it, and fitting one again is a projection a point (an
         // intersection curve on a cylinder: milliseconds a merge).
-        if matches!(c.pc, Curve::Nurbs(_))
+        if kept_pc(c, e)
             && !super::env_flag!("CADRS_NO_PC_REUSE")
             && let Some(pc) = own_pc(s, e, c, at)
         {
@@ -233,7 +241,7 @@ fn flat_on(b: &Body, f: usize, s: &Surface) -> bool {
         let e = &b.edges[c.edge];
         [e.t[0], e.t[1]].iter().all(|&t| {
             s.signed_distance(&e.point(t))
-                .is_none_or(|d| d.abs() <= tol::POINT)
+                .is_none_or(|d| d.abs() <= tol::point())
         })
     })
 }
@@ -269,9 +277,9 @@ fn coincident_lines(b: &Body) -> Option<Vec<usize>> {
                 let f = &b.edges[j];
                 let same = (0..=2).all(|k| {
                     let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 2.0;
-                    (f.point(t) - e.point(t)).norm() <= tol::POINT
-                }) && (f.t[0] - e.t[0]).abs() <= tol::POINT
-                    && (f.t[1] - e.t[1]).abs() <= tol::POINT;
+                    (f.point(t) - e.point(t)).norm() <= tol::point()
+                }) && (f.t[0] - e.t[0]).abs() <= tol::point()
+                    && (f.t[1] - e.t[1]).abs() <= tol::point();
                 if same {
                     to[i] = j;
                 }
@@ -346,7 +354,7 @@ fn merge_faces(
         let same = if a.surf == c.surf {
             Some(true)
         } else {
-            a.surf.same_domain(&c.surf, tol::POINT)
+            a.surf.same_domain(&c.surf, tol::point())
         };
         // Two planes a hair from parallel pass `same_domain` (its test is on the cosine of their
         // angle): they merge only when each face lies on the other's plane too (a cube's top and
@@ -1270,7 +1278,7 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
             let e = &b.edges[c.edge];
             let (a, z) = (co_uv(b, c, false).x, co_uv(b, c, true).x);
             let m = c.pc.point(0.5 * (e.t[0] + e.t[1])).x;
-            !e.degenerate && (a - z).abs() * mu < tol::POINT && (a - m).abs() * mu < tol::POINT
+            !e.degenerate && (a - z).abs() * mu < tol::point() && (a - m).abs() * mu < tol::point()
         };
         // The holes' spans in u (their p-curves run on continuously): a seam at a u inside one
         // (or a whole turn from it) would run through that hole (Dr Browns cap: a window
@@ -1295,7 +1303,7 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
         // a turn bites through): every seam would cut it, so the pieces stay as they are.
         if spans
             .iter()
-            .any(|&(lo, hi)| (hi - lo) * mu >= TAU * mu - tol::POINT)
+            .any(|&(lo, hi)| (hi - lo) * mu >= TAU * mu - tol::point())
         {
             return None;
         }
@@ -1713,7 +1721,7 @@ pub fn straighten(b: &mut Body) -> bool {
         let (t0, t1) = (e.t[0], e.t[1]);
         let (p0, p1) = (n.point(t0), n.point(t1));
         let len = (p1 - p0).norm();
-        if !(t1 > t0 && len > tol::POINT) {
+        if !(t1 > t0 && len > tol::point()) {
             continue;
         }
         let d = (p1 - p0) / (t1 - t0);

@@ -77,6 +77,8 @@ impl Plugin for PartsPlugin {
             .gizmo_group::<PickedEdgeGizmos>()
             .gizmo_group::<VertexGizmos>()
             .gizmo_group::<FreeEdgeGizmos>()
+            // A page's kernel: a slice of each frame for the rebuilds under way.
+            .add_systems(First, kernel_slice)
             .add_plugins(crate::part_shading::PartShadingPlugin)
             .add_systems(Startup, (configure_gizmos, defer_regeneration))
             .add_systems(
@@ -464,6 +466,13 @@ impl Default for RebuildBudget {
     }
 }
 
+/// A browser page runs the kernel on its one thread: a slice of each frame goes on with the
+/// rebuilds under way, so a document opens at once and its parts come in as they are built
+/// (`cadrs_core::rebuild::tick`; nothing where the kernel has a thread of its own).
+fn kernel_slice() {
+    cadrs_core::rebuild::tick();
+}
+
 /// A rebuild on the kernel thread that the parts are waiting for.
 struct PendingRebuild {
     element: ElementId,
@@ -538,6 +547,10 @@ pub struct PartCache {
     pub missing: HashMap<FeatureId, Vec<usize>>,
     /// True while a rebuild is running (the parts on screen are the previous ones).
     pub rebuilding: bool,
+    /// An assembly's rebuild as a whole while its source Part Studios rebuild (one after
+    /// another, each counting from 1 in [`cadrs_core::rebuild::progress`]): their part features
+    /// done of all of theirs, for the Rebuilding… pill.
+    pub assembly_progress: Option<(usize, usize)>,
     /// The parts as they were before the feature whose dialog is open (Onshape's ghost): drawn
     /// faint over the result and pickable, so edges the feature consumed (a chamfered edge) can
     /// still be picked. Empty when no dialog is open.
@@ -5496,7 +5509,7 @@ mod tests {
             )
             .unwrap();
         }
-        let build = cadrs_core::rebuild::build(doc.element(mm::STUDIO).unwrap().features());
+        let build = cadrs_core::rebuild::build(&doc.element(mm::STUDIO).unwrap().active_features());
         let (parts, props) = cadrs_core::assembly::instance_parts(
             &doc,
             doc.element(asm).unwrap().assembly_model().unwrap(),
@@ -5741,6 +5754,36 @@ mod tests {
             construction: false,
         };
         assert_side_and_bottom_shared(&extruded(circle, &[10.0, 20.0]));
+    }
+
+    /// What a rotate drag turns about (`crate::viewport::part_point`): the point on the part
+    /// under the pointer, in orthographic and perspective; nothing beside the part.
+    #[test]
+    fn the_point_under_the_pointer_is_on_the_part() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let cache = PartCache {
+            parts: extruded(circle, &[10.0]),
+            ..Default::default()
+        };
+        let top = Vec3::new(3.0, -2.0, 10.0);
+        for perspective in [false, true] {
+            let v = ViewState {
+                perspective,
+                ..ViewState::default()
+            };
+            let p = crate::viewport::part_point(&cache, &v, v.project(top))
+                .expect("the cylinder's top is under the pointer");
+            assert!(
+                p.distance(top) < 1e-2,
+                "{p} for {top}, perspective {perspective}"
+            );
+            let beside = v.project(Vec3::new(60.0, 60.0, 0.0));
+            assert_eq!(crate::viewport::part_point(&cache, &v, beside), None);
+        }
     }
 
     /// While a feature's dialog is open picks land on the ghost (the parts before the feature):

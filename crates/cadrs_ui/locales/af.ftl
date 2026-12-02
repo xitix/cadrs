@@ -144,6 +144,7 @@ ui-feature-dialog-cancel = Kanselleer (Esc)
 
 ## crates/cadrs_ui/src/file_picker.rs
 ui-file-picker-all-files = Alle lêers
+ui-file-picker-all-supported = Alle ondersteunde lêers
 ui-file-picker-look-in = Soek in
 ui-file-picker-up = Een vouer op
 ui-file-picker-folders-hint = Maak 'n vouer oop en klik dan Kies vouer
@@ -2279,6 +2280,9 @@ asm-mate-reorient-secondary-axis = Heroriënteer sekondêre as
 asm-mate-animate-dof = Animeer koppeling se vryheidsgraad
 asm-mate-solve = Los op
 asm-mate-solve-all = Los alle koppelings op
+asm-mate-cant-hold = Hierdie koppeling kan nie saam met die onderdeel se ander koppelings hou nie: die onderdele bly waar hulle is
+asm-mates-cant-all-hold = { $mates } kan nie almal saam hou nie: die onderdele bly waar hulle is
+asm-mates-the-mates = Die koppelings
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 asm-show-mates-mode = Wys-koppelings-modus (H): beweeg oor 'n instansie, klik om vas te pen
@@ -2286,6 +2290,7 @@ asm-show-mates-mode = Wys-koppelings-modus (H): beweeg oor 'n instansie, klik om
 ## crates/cadrs_app/src/assembly/mates_list.rs
 asm-mates-an-instance = 'n instansie
 asm-mates-missing-reference = Ontbrekende verwysing: die entiteit waarop hierdie koppeling was, is weg uit { $part } (sy bron het verander). Wysig die koppeling en kies dit weer.
+asm-mates-doesnt-hold = Hierdie koppeling hou nie: dit mis met { $miss }, want dit kan nie saam met die ander koppelings hou nie. Wysig, onderdruk of skrap een van hulle.
 asm-mates-group = Groep
 asm-mates-type-mate = { $type }-koppeling
 asm-mates-angle-about-axis = { $angle } om { $axis }
@@ -3759,8 +3764,9 @@ io-flat-export-nothing = Uitvoer het misluk: geen plat uitleg om uit te voer nie
 io-exported-files-to = { $count } lêers na { $folder } uitgevoer
 
 ## crates/cadrs_app/src/import_file.rs
-io-import-only-exchange = { $name }: slegs STEP-, IGES- en BREP-lêers kan ingevoer word
+io-import-only-exchange = { $name }: slegs STEP-, IGES-, BREP- en ander CAD-programme se lêers kan ingevoer word
 io-import-reading = Lees tans { $name }…
+io-import-converting = Skakel tans { $name } om na STEP…
 io-import-kernel-stopped = die kerndraad het gestop
 io-import-of-failed = Invoer van { $name } het misluk: { $error }
 io-import-summary-assembly-1-1 = { $format }-lêer: 'n samestelling van 1 onderdeel met 1 instansie

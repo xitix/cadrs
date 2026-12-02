@@ -144,6 +144,7 @@ ui-feature-dialog-cancel = 취소 (Esc)
 
 ## crates/cadrs_ui/src/file_picker.rs
 ui-file-picker-all-files = 모든 파일
+ui-file-picker-all-supported = 지원되는 모든 파일
 ui-file-picker-look-in = 찾는 위치
 ui-file-picker-up = 상위 폴더로
 ui-file-picker-folders-hint = 폴더를 연 다음 폴더 선택을 누르세요
@@ -2279,6 +2280,9 @@ asm-mate-reorient-secondary-axis = 2차 축 방향 바꾸기
 asm-mate-animate-dof = 메이트 자유도 애니메이션
 asm-mate-solve = 풀기
 asm-mate-solve-all = 모든 메이트 풀기
+asm-mate-cant-hold = 이 메이트는 부품의 다른 메이트와 함께 성립할 수 없습니다. 부품은 제자리에 있습니다
+asm-mates-cant-all-hold = { $mates }은(는) 모두 함께 성립할 수 없습니다. 부품은 제자리에 있습니다
+asm-mates-the-mates = 메이트
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 asm-show-mates-mode = 메이트 표시 모드 (H): 인스턴스에 마우스를 올리고 클릭하여 고정
@@ -2286,6 +2290,7 @@ asm-show-mates-mode = 메이트 표시 모드 (H): 인스턴스에 마우스를 
 ## crates/cadrs_app/src/assembly/mates_list.rs
 asm-mates-an-instance = 인스턴스
 asm-mates-missing-reference = 누락된 참조: 이 메이트가 있던 요소가 { $part }에서 사라졌습니다 (원본이 바뀜). 메이트를 편집해 다시 선택하세요.
+asm-mates-doesnt-hold = 이 메이트는 성립하지 않습니다: { $miss } 어긋납니다. 다른 메이트와 함께 성립할 수 없기 때문입니다. 그중 하나를 편집, 억제 또는 삭제하세요.
 asm-mates-group = 그룹
 asm-mates-type-mate = { $type } 메이트
 asm-mates-angle-about-axis = { $axis } 기준 { $angle }
@@ -3759,8 +3764,9 @@ io-flat-export-nothing = 내보내기 실패: 내보낼 전개도가 없습니�
 io-exported-files-to = 파일 { $count }개를 { $folder }에 내보냈습니다
 
 ## crates/cadrs_app/src/import_file.rs
-io-import-only-exchange = { $name }: STEP, IGES, BREP 파일만 가져올 수 있습니다
+io-import-only-exchange = { $name }: STEP, IGES, BREP 및 다른 CAD 프로그램의 파일만 가져올 수 있습니다
 io-import-reading = { $name } 읽는 중…
+io-import-converting = { $name }을(를) STEP으로 변환 중…
 io-import-kernel-stopped = 커널 스레드가 중지됨
 io-import-of-failed = { $name } 가져오기 실패: { $error }
 io-import-summary-assembly-1-1 = { $format } 파일: 파트 1개, 인스턴스 1개로 된 어셈블리

@@ -144,6 +144,7 @@ ui-feature-dialog-cancel = Отмена (Esc)
 
 ## crates/cadrs_ui/src/file_picker.rs
 ui-file-picker-all-files = Все файлы
+ui-file-picker-all-supported = Все поддерживаемые файлы
 ui-file-picker-look-in = Папка
 ui-file-picker-up = На уровень вверх
 ui-file-picker-folders-hint = Откройте папку и нажмите «Выбрать папку»
@@ -2279,6 +2280,9 @@ asm-mate-reorient-secondary-axis = Повернуть вторичную ось
 asm-mate-animate-dof = Анимировать степень свободы
 asm-mate-solve = Решить
 asm-mate-solve-all = Решить все сопряжения
+asm-mate-cant-hold = Это сопряжение не может выполняться вместе с другими сопряжениями детали: детали остаются на месте
+asm-mates-cant-all-hold = { $mates } не могут выполняться одновременно: детали остаются на месте
+asm-mates-the-mates = Сопряжения
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 asm-show-mates-mode = Режим показа сопряжений (H): наведите указатель на экземпляр, щелкните, чтобы закрепить
@@ -2286,6 +2290,7 @@ asm-show-mates-mode = Режим показа сопряжений (H): наве
 ## crates/cadrs_app/src/assembly/mates_list.rs
 asm-mates-an-instance = экземпляр
 asm-mates-missing-reference = Отсутствует ссылка: объекта, на котором было это сопряжение, больше нет ({ $part }; изменился его источник). Отредактируйте сопряжение и выберите объект заново.
+asm-mates-doesnt-hold = Это сопряжение не выполняется: расхождение { $miss }, так как оно не может выполняться вместе с другими сопряжениями. Отредактируйте, подавите или удалите одно из них.
 asm-mates-group = Группа
 asm-mates-type-mate = Сопряжение: { $type }
 asm-mates-angle-about-axis = { $angle } вокруг { $axis }
@@ -3759,8 +3764,9 @@ io-flat-export-nothing = Ошибка экспорта: нет развертк�
 io-exported-files-to = Экспортировано файлов в { $folder }: { $count }
 
 ## crates/cadrs_app/src/import_file.rs
-io-import-only-exchange = { $name }: импортировать можно только файлы STEP, IGES и BREP
+io-import-only-exchange = { $name }: импортировать можно только файлы STEP, IGES, BREP и других CAD-программ
 io-import-reading = Чтение { $name }…
+io-import-converting = Преобразование { $name } в STEP…
 io-import-kernel-stopped = поток ядра остановился
 io-import-of-failed = Не удалось импортировать { $name }: { $error }
 io-import-summary-assembly-1-1 = Файл { $format }: сборка из 1 детали с 1 экземпляром

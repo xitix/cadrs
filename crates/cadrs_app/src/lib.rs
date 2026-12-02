@@ -23,7 +23,9 @@ pub mod camera;
 pub mod change_preview;
 pub mod collab;
 pub mod composite_ui;
+pub mod config_table;
 pub mod configuration_ui;
+pub mod crash;
 pub mod create_selection;
 pub mod cursor;
 pub mod cut_list;
@@ -209,6 +211,18 @@ pub fn log_filter() -> String {
         "{}iroh=error,iroh_gossip=error,noq_proto=error",
         bevy::log::DEFAULT_FILTER
     )
+}
+
+/// The app's tracing layers (Bevy's `LogPlugin::custom_layer`): the frame profiler's and, in a
+/// person's runs, the session's log file ([`crash::Session`]).
+pub fn log_layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    let mut layers: Vec<bevy::log::BoxedLayer> = Vec::new();
+    layers.extend(frame_profile::profiler_layer(app));
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(s) = app.world().get_resource::<crash::Session>() {
+        layers.push(s.log_layer());
+    }
+    Some(Box::new(layers))
 }
 
 /// The cadrs repository, for the app menu's GitHub and the top bar's (`github`).
@@ -482,6 +496,12 @@ pub const READ_ONLY: &str = "This version is open read-only: it can't be edited"
 impl ActiveDocument {
     /// A scratch document that is not saved.
     pub fn new(mut doc: Document) -> Self {
+        // Curves drawn twice (a DXF imported before such copies were left out, #337) become
+        // one, so deleting one in the sketch doesn't leave the other behind.
+        let removed = cadrs_core::duplicate_curves::remove(&mut doc);
+        if removed > 0 {
+            info!("removed {removed} duplicate sketch curve(s) on open");
+        }
         // Its sketches as regenerated when it was last edited: an edit regenerates only those
         // whose features above (or they themselves) change.
         cadrs_core::parts::note_regenerated(&doc);
@@ -994,6 +1014,7 @@ impl Plugin for CadrsAppPlugin {
                 network::NetworkPlugin,
                 identity::IdentityPlugin,
                 app_menu::AppMenuPlugin,
+                crash::CrashPlugin,
             ))
             .add_plugins((
                 parts::PartsPlugin,
@@ -1028,6 +1049,7 @@ impl Plugin for CadrsAppPlugin {
                 repair::RepairPlugin,
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
+                config_table::ConfigTablePlugin,
             ))
             .add_plugins((
                 appearance::AppearancePlugin,

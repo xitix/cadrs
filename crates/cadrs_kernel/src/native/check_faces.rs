@@ -83,7 +83,7 @@ pub(crate) fn face_crossings_in(
                     let e = &b.edges[c.edge];
                     e.tol.max(b.verts[e.v[0]].tol).max(b.verts[e.v[1]].tol)
                 })
-                .fold(super::tol::POINT, f64::max)
+                .fold(super::tol::point(), f64::max)
         })
         .collect();
     let edges: Vec<std::collections::BTreeSet<usize>> = b
@@ -110,7 +110,7 @@ pub(crate) fn face_crossings_in(
         })
         .collect();
     // (The part's own size, however small: no floor at a millimetre.)
-    let size = b.bbox().diagonal().max(tol::POINT);
+    let size = b.bbox().diagonal().max(tol::point());
     let bvh = Bvh::new(boxes.clone());
     let mut pairs: Vec<(usize, usize)> = bvh
         .pairs(&bvh)
@@ -367,14 +367,11 @@ fn crossing(
         }
     }
     let (ua, ub) = (uv_box(polys(i).0)?, uv_box(polys(j).0)?);
-    let ssi = super::ssi::surface_surface_full(&fa.surf, ua, &fb.surf, ub, ov);
-    for c in &ssi.curves {
-        if !(c.t1 > c.t0) {
-            continue;
-        }
-        for k in 0..SAMPLES {
-            let t = c.t0 + (c.t1 - c.t0) * (k as f64 + 0.5) / SAMPLES as f64;
-            let p = c.c.point(t);
+    // (The crossing's points, without curves fitted through them: a crossing anywhere is
+    // enough.)
+    for pts in super::ssi::crossing_points(&fa.surf, ua, &fb.surf, ub, ov, SAMPLES) {
+        let step = (pts.len() / SAMPLES).max(1);
+        for p in pts.into_iter().step_by(step) {
             if region.contains(&p)
                 && inside(b, polys(i), i, &p, margin)
                 && inside(b, polys(j), j, &p, margin)

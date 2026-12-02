@@ -165,6 +165,10 @@ preferences-profiling = Profiling
 preferences-group-view = View
 preferences-camera = Camera
 preferences-keep-up-note = Rotating turns about the vertical and tilts, without rolling the view.
+# Preferences › Navigation › View: the row's label, its switch, and the note under it.
+preferences-rotate = Rotate
+preferences-orbit-about-pointer = About the part under the pointer
+preferences-orbit-about-pointer-note = A rotate drag that starts on a part turns about the point under the pointer, which stays where it is. Started over empty space, it turns about the middle of the view.
 preferences-wheel-zoom = Wheel zoom
 preferences-invert-wheel-zoom = Invert zoom direction
 preferences-invert-wheel-zoom-note = Off, rolling the wheel away from you zooms in. On, rolling it toward you zooms in.
@@ -250,6 +254,8 @@ ui-feature-dialog-cancel = Cancel (Esc)
 ## crates/cadrs_ui/src/file_picker.rs
 # The file types the file picker shows when any file will do.
 ui-file-picker-all-files = All files
+# The file dialog's first file type: every kind of file the picker takes (then each kind by name).
+ui-file-picker-all-supported = All supported files
 # The label of the field with the folder the picker shows.
 ui-file-picker-look-in = Look in
 ui-file-picker-up = Up one folder
@@ -312,6 +318,24 @@ shell-app-menu-github = GitHub
 # The cadrs Discord server (a chat for users and developers), opened in the browser.
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
+
+## Crash reports and Report a problem (cadrs_app::crash)
+crash-report-menu = Report a problem…
+crash-title = cadrs closed unexpectedly
+crash-intro = The last time cadrs ran, it closed without warning. A report of what happened and that session's log were saved. Reporting it on GitHub helps us fix it: describe what you were doing, and attach the files.
+crash-report-title = Report a problem
+crash-report-intro = A report of this session (its version, system and log) was saved. Report the problem on GitHub: describe what you were doing, and attach the files.
+crash-privacy = Nothing is sent unless you choose to. The files may hold the names of your documents and folders; look them over before you attach them.
+crash-no-panic = cadrs stopped outside its own code (a graphics driver, for example), so there is no error message: the log shows what it was doing.
+crash-show-files = Show files
+crash-copy = Copy report
+crash-copied = Report copied
+crash-copy-failed = Cannot copy the report
+crash-add-document = Add document
+crash-add-document-tooltip = Adds a copy of “{ $name }” to the files, so we can reproduce the problem
+crash-document-added = Document added: { $path }
+crash-document-failed = Cannot add the document: { $error }
+crash-report-github = Report on GitHub
 # A disabled hint under the workspaces: how to make another one ("History" is the version history panel).
 shell-app-menu-workspace-hint = Branch from a version in History
 # The submenu listing the document's workspaces (its main line and branches) to switch to.
@@ -3355,6 +3379,10 @@ asm-mate-animate-dof = Animate mate DOF
 # Button: solves the assembly's mates (a verb).
 asm-mate-solve = Solve
 asm-mate-solve-all = Solve all mates
+# A toast when a mate's pick can't solve: the new mate and the moving part's other mates can't all hold.
+asm-mate-cant-hold = This mate can't hold together with the part's other mates: the parts stay where they are
+asm-mates-cant-all-hold = { $mates } can't all hold together: the parts stay where they are
+asm-mates-the-mates = The mates
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 # A banner while the Show mates mode is on (H is its key).
@@ -3365,6 +3393,7 @@ asm-show-mates-mode = Show mates mode (H): hover an instance, click to pin
 asm-mates-an-instance = an instance
 # { $part } is the name of the part (or "an instance") whose geometry the mate lost.
 asm-mates-missing-reference = Missing reference: the entity this mate was on is gone from { $part } (its source changed). Edit the mate and pick it again.
+asm-mates-doesnt-hold = This mate doesn't hold: it misses by { $miss }, as it can't hold together with the other mates. Edit, suppress or delete one of them.
 # A tooltip line: the row is a group of mates (a mate type that holds parts together as one).
 asm-mates-group = Group
 # A tooltip line; { $type } is a mate type (Fastened, Revolute…).
@@ -5594,9 +5623,11 @@ io-exported-files-to = Exported { $count } files to { $folder }
 
 ## crates/cadrs_app/src/import_file.rs
 # { $name } is the file's name (STEP, IGES and BREP are file formats).
-io-import-only-exchange = { $name }: only STEP, IGES and BREP files can be imported
+io-import-only-exchange = { $name }: only STEP, IGES, BREP and other CAD programs' files can be imported
 # { $name } is the file being read.
 io-import-reading = Reading { $name }…
+# A toast while another CAD program's file (SolidWorks, Fusion, …) is turned into STEP to import it.
+io-import-converting = Converting { $name } to STEP…
 # Why an import failed: the background thread doing the work stopped.
 io-import-kernel-stopped = the kernel thread stopped
 # { $name } is the file's name, { $error } why its import failed.
@@ -6933,18 +6964,10 @@ config-add-input-tooltip = Add a List or Checkbox input
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
 # { $name } is the input's name.
 config-input-tooltip = { $name }: right-click to rename, move or delete
-# A Value input's field: its value in the configuration the Part Studio shows.
-config-value-tooltip = #{ $name } in the configuration shown: features read it as #{ $name }
 # The heading of a configuration table's first column (the configurations' names).
 config-configuration = Configuration
 # Marks the default configuration of a List.
 config-default-tag = default
-# { $name } is the configuration's name.
-config-row-shown-tooltip = { $name } is shown in the Part Studio
-config-row-tooltip = Double-click to show { $name } in the Part Studio
-config-suppressed-tooltip = Suppressed in this configuration
-config-add-row = Add configuration
-config-no-params = Nothing configured yet: a feature's menu › Configure adds its fields here.
 config-list = List
 config-checkbox = Checkbox
 config-move-up = Move up

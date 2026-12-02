@@ -136,7 +136,8 @@ pub use feature_dialog::{
     FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState,
 };
 pub use file_picker::{
-    FilePicked, FilePickerState, FilesPicked, open_file_picker, open_files_picker,
+    FileGroup, FilePicked, FilePickerState, FilesPicked, open_file_picker,
+    open_file_picker_grouped, open_files_picker,
 };
 pub use float_bar::FloatBar;
 pub use floating_panel::{FloatingPanel, FloatingPanelBody, FloatingPanelClose, panel_caption};
@@ -167,7 +168,7 @@ pub use quick_dim::{
 };
 pub use radio::{RadioChange, RadioGroup, RadioGroupState, RadioOption};
 pub use responsive::HideBelow;
-pub use scrollbar::{WheelScroll, horizontal_scrollbar, vertical_scrollbar};
+pub use scrollbar::{WheelScroll, WheelScrollX, horizontal_scrollbar, vertical_scrollbar};
 pub use segmented::{Segmented, SegmentedSelect, SegmentedState};
 pub use selectable_text::{
     ReadOnlyText, SelectableText, SelectableTextField, SelectableValue, TextCopied,
@@ -217,6 +218,11 @@ pub use version_graph::{
 /// commands it knows; the text is `name arg arg…`.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct ScriptCommand(pub String);
+
+/// Answers a scripted scenario's `ExpectValue` queries (`"volume Part 1"`, `"parts"`) with a
+/// number from the app's state. The app sets it: the harness can't see the document.
+#[derive(Resource, Clone, Copy)]
+pub struct ScriptProbe(pub fn(&mut World, &str) -> Result<f64, String>);
 
 /// Background work the screen is still waiting for (drawing views being projected, P3C.7, a
 /// rebuild, a view animation, a section's caps): scripted steps wait until it is done, so they

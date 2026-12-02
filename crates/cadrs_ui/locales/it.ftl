@@ -144,6 +144,7 @@ ui-feature-dialog-cancel = Annulla (Esc)
 
 ## crates/cadrs_ui/src/file_picker.rs
 ui-file-picker-all-files = Tutti i file
+ui-file-picker-all-supported = Tutti i file supportati
 ui-file-picker-look-in = Cerca in
 ui-file-picker-up = Cartella superiore
 ui-file-picker-folders-hint = Aprire una cartella, poi Seleziona cartella
@@ -2279,6 +2280,9 @@ asm-mate-reorient-secondary-axis = Riorienta asse secondario
 asm-mate-animate-dof = Anima GDL dell'accoppiamento
 asm-mate-solve = Risolvi
 asm-mate-solve-all = Risolvi tutti gli accoppiamenti
+asm-mate-cant-hold = Questo accoppiamento non può valere insieme agli altri accoppiamenti della parte: le parti restano dove sono
+asm-mates-cant-all-hold = { $mates } non possono valere tutti insieme: le parti restano dove sono
+asm-mates-the-mates = Gli accoppiamenti
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 asm-show-mates-mode = Modalità mostra accoppiamenti (H): passare sopra un'istanza, fare clic per fissarla
@@ -2286,6 +2290,7 @@ asm-show-mates-mode = Modalità mostra accoppiamenti (H): passare sopra un'istan
 ## crates/cadrs_app/src/assembly/mates_list.rs
 asm-mates-an-instance = un'istanza
 asm-mates-missing-reference = Riferimento mancante: l'entità su cui si trovava questo accoppiamento non esiste più in { $part } (la sua sorgente è cambiata). Modificare l'accoppiamento e sceglierla di nuovo.
+asm-mates-doesnt-hold = Questo accoppiamento non vale: manca di { $miss }, perché non può valere insieme agli altri accoppiamenti. Modificare, sopprimere o eliminare uno di essi.
 asm-mates-group = Gruppo
 asm-mates-type-mate = Accoppiamento { $type }
 asm-mates-angle-about-axis = { $angle } attorno a { $axis }
@@ -3759,8 +3764,9 @@ io-flat-export-nothing = Esportazione non riuscita: nessuno sviluppo da esportar
 io-exported-files-to = { $count } file esportati in { $folder }
 
 ## crates/cadrs_app/src/import_file.rs
-io-import-only-exchange = { $name }: possono essere importati solo file STEP, IGES e BREP
+io-import-only-exchange = { $name }: possono essere importati solo file STEP, IGES, BREP e di altri programmi CAD
 io-import-reading = Lettura di { $name }…
+io-import-converting = Conversione di { $name } in STEP…
 io-import-kernel-stopped = il thread del kernel si è arrestato
 io-import-of-failed = Importazione di { $name } non riuscita: { $error }
 io-import-summary-assembly-1-1 = File { $format }: un assieme di 1 parte con 1 istanza

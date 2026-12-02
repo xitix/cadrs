@@ -144,6 +144,7 @@ ui-feature-dialog-cancel = Cancelar (Esc)
 
 ## crates/cadrs_ui/src/file_picker.rs
 ui-file-picker-all-files = Todos los archivos
+ui-file-picker-all-supported = Todos los archivos compatibles
 ui-file-picker-look-in = Buscar en
 ui-file-picker-up = Subir un nivel
 ui-file-picker-folders-hint = Abra una carpeta y pulse Seleccionar carpeta
@@ -2279,6 +2280,9 @@ asm-mate-reorient-secondary-axis = Reorientar eje secundario
 asm-mate-animate-dof = Animar GDL de la relación
 asm-mate-solve = Resolver
 asm-mate-solve-all = Resolver todas las relaciones
+asm-mate-cant-hold = Esta relación no puede cumplirse junto con las otras relaciones de la pieza: las piezas se quedan donde están
+asm-mates-cant-all-hold = { $mates } no pueden cumplirse todas a la vez: las piezas se quedan donde están
+asm-mates-the-mates = Las relaciones
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 asm-show-mates-mode = Modo de mostrar relaciones (H): pase el puntero sobre una instancia, haga clic para fijarla
@@ -2286,6 +2290,7 @@ asm-show-mates-mode = Modo de mostrar relaciones (H): pase el puntero sobre una 
 ## crates/cadrs_app/src/assembly/mates_list.rs
 asm-mates-an-instance = una instancia
 asm-mates-missing-reference = Falta la referencia: la entidad en la que estaba esta relación ya no existe en { $part } (su fuente cambió). Edite la relación y vuelva a elegirla.
+asm-mates-doesnt-hold = Esta relación no se cumple: falla por { $miss }, ya que no puede cumplirse junto con las otras relaciones. Edite, suprima o elimine una de ellas.
 asm-mates-group = Grupo
 asm-mates-type-mate = Relación de posición: { $type }
 asm-mates-angle-about-axis = { $angle } alrededor de { $axis }
@@ -3759,8 +3764,9 @@ io-flat-export-nothing = Error al exportar: no hay desarrollo que exportar
 io-exported-files-to = Se exportaron { $count } archivos a { $folder }
 
 ## crates/cadrs_app/src/import_file.rs
-io-import-only-exchange = { $name }: solo se pueden importar archivos STEP, IGES y BREP
+io-import-only-exchange = { $name }: solo se pueden importar archivos STEP, IGES, BREP y de otros programas CAD
 io-import-reading = Leyendo { $name }…
+io-import-converting = Convirtiendo { $name } a STEP…
 io-import-kernel-stopped = el hilo del núcleo se detuvo
 io-import-of-failed = Error al importar { $name }: { $error }
 io-import-summary-assembly-1-1 = Archivo { $format }: un ensamblaje de 1 pieza con 1 instancia
