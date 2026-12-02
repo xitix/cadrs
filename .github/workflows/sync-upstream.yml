@@ -1,0 +1,89 @@
+name: Sync upstream main
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  UPSTREAM_REPO: https://github.com/rvdende/cadrs.git
+  FORK_BRANCH: ${{ vars.FORK_BRANCH || 'xitix-upstream-20261126' }}
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Rebase the fork on upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+
+      - name: Configure git and upstream
+        run: |
+          git config user.name "cadrs sync"
+          git config user.email "cadrs-sync@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch upstream main --tags
+          echo "UPSTREAM_SHA=$(git rev-parse upstream/main)" >> "$GITHUB_ENV"
+          echo "FORK_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Rebase our commits on upstream
+        id: rebase
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already contains upstream/main; nothing to rebase."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rebase upstream/main; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            git diff --name-only --diff-filter=U > /tmp/conflicts.txt || true
+            git rebase --abort || true
+            exit 0
+          fi
+
+      - name: Check the custom diff is still bounded
+        if: steps.rebase.outputs.changed == 'true'
+        run: tools/fork/check-custom-diff.sh upstream/main
+
+      - name: Push the rebased branch
+        if: steps.rebase.outputs.changed == 'true'
+        run: |
+          git push --force-with-lease origin "HEAD:${FORK_BRANCH}"
+
+      - name: Open a conflict issue
+        if: steps.rebase.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Upstream sync conflict $(date -u +%Y-%m-%d)"
+          BODY="Automatic sync of \`${FORK_BRANCH}\` onto \`rvdende/cadrs\` failed.
+
+          Upstream commit: \`${UPSTREAM_SHA}\`
+          Fork commit: \`${FORK_SHA}\`
+          Conflicting files:
+          \`\`\`
+          $(cat /tmp/conflicts.txt 2>/dev/null || echo "(not reported by git)")
+          \`\`\`
+
+          The branch was left untouched (rebase aborted). Resolve manually, run
+          \`tools/fork/check-custom-diff.sh upstream/main\`, then push; the build workflow will run."
+          EXISTING="$(gh issue list --state open --search "Upstream sync conflict" --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          exit 1

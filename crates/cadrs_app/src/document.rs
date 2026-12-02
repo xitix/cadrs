@@ -321,9 +321,58 @@ fn spawn_shell(
     cube: Res<crate::view_cube::ViewCubeImage>,
     mut snapshot: ResMut<ShellSnapshot>,
     profile: Res<UserProfile>,
+    viewer: Option<Res<crate::ViewerMode>>,
 ) {
     *snapshot = ShellSnapshot::default();
     let t = theme.clone();
+    if viewer.is_some_and(|mode| mode.0) {
+        commands
+            .spawn((
+                Name::new("viewer-shell"),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    min_width: Val::Px(0.0),
+                    min_height: Val::Px(0.0),
+                    ..default()
+                },
+                ViewportArea,
+                cadrs_ui::ToastHost,
+                DespawnOnExit(AppState::Document),
+            ))
+            .with_children(|vp| {
+                vp.spawn((
+                    Name::new("viewport-backdrop"),
+                    ViewportBackdrop,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        right: Val::Px(0.0),
+                        bottom: Val::Px(0.0),
+                        ..default()
+                    },
+                ));
+                crate::viewport::spawn_viewport_overlay(vp, &t);
+                crate::view_cube::spawn_view_cube(vp, &t, cube.0.clone());
+                // The viewer keeps the document's tabs, read-only: a click shows that tab.
+                vp.spawn((
+                    Name::new("viewer-tab-bar"),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(PANEL_GAP),
+                        // Clear the view cube (`CUBE_WIDGET`) in the viewport's corner.
+                        right: Val::Px(crate::view_cube::CUBE_WIDGET.x + 2.0 * PANEL_GAP),
+                        bottom: Val::Px(PANEL_GAP),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    ZIndex(2),
+                ))
+                .with_children(|bar| tab_bar(bar, &t, false));
+            });
+        return;
+    }
     let doc_name = doc
         .as_ref()
         .map(|d| d.doc.name.clone())
@@ -476,7 +525,7 @@ fn spawn_shell(
                     });
                 });
             });
-            tab_bar(root, &t);
+            tab_bar(root, &t, true);
             loading_overlay(root, &t);
         });
 }
@@ -907,12 +956,12 @@ pub(crate) fn view_tool_node(t: &Theme) -> Node {
     }
 }
 
-fn tab_bar(root: &mut ChildSpawnerCommands, t: &Theme) {
-    root.spawn((
+fn tab_bar(root: &mut ChildSpawnerCommands, t: &Theme, editable: bool) {
+    // A viewer's bar keeps its tabs (to choose what is shown) but none of the ways to change
+    // them: no "+", no right-click paste, no rename; `on_tab_double_click` and
+    // `on_tab_context_menu` return early in `ViewerMode`.
+    let mut bar_root = root.spawn((
         Name::new("tab-bar"),
-        // A right-click on the bar itself: Paste (`on_tab_bar_context_menu`).
-        TabBar,
-        ContextMenuTarget,
         Node {
             height: Val::Px(TAB_BAR_HEIGHT),
             flex_shrink: 0.0,
@@ -923,8 +972,12 @@ fn tab_bar(root: &mut ChildSpawnerCommands, t: &Theme) {
             ..default()
         },
         cadrs_ui::glass::panel(t),
-    ))
-    .with_children(|bar| {
+    ));
+    if editable {
+        // A right-click on the bar itself: Paste (`on_tab_bar_context_menu`).
+        bar_root.insert((TabBar, ContextMenuTarget));
+    }
+    bar_root.with_children(|bar| {
         let mut dark = cadrs_ui::button::visuals_for(t, cadrs_ui::ButtonVariant::Ghost);
         // Disabled in the disabled grey: ‹ and › dim at the strip's ends.
         dark.foreground = StateColors::new(
@@ -936,6 +989,7 @@ fn tab_bar(root: &mut ChildSpawnerCommands, t: &Theme) {
         dark.background =
             StateColors::new(Color::NONE, t.control_hover, t.list_active, Color::NONE)
                 .with_selected(t.control_hover);
+        if editable {
         bar.spawn((
             IconButton::new("insert-tab", "plus")
                 .icon_size(20.0)
@@ -963,6 +1017,7 @@ fn tab_bar(root: &mut ChildSpawnerCommands, t: &Theme) {
             n.height = Val::Auto;
             n.border = UiRect::ZERO;
         });
+        }
         // P3F.3 (T1.2): 40 tabs scroll sideways (`scale_ui`): by whole tabs, with a chevron at
         // each end while they overflow.
         let chevron = |name: &'static str, icon_name: &'static str, tip: &'static str| {
@@ -3063,8 +3118,12 @@ fn on_tab_double_click(
     q: Query<&TabButton>,
     doc: Option<Res<ActiveDocument>>,
     theme: Res<Theme>,
+    viewer: Option<Res<crate::ViewerMode>>,
     mut commands: Commands,
 ) {
+    if viewer.is_some_and(|mode| mode.0) {
+        return;
+    }
     let (Ok(tab), Some(doc)) = (q.get(ev.entity), doc) else {
         return;
     };
@@ -3084,8 +3143,12 @@ fn on_tab_context_menu(
     q_bar: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<TabStrip>>,
     doc: Option<Res<ActiveDocument>>,
     theme: Res<Theme>,
+    viewer: Option<Res<crate::ViewerMode>>,
     mut commands: Commands,
 ) {
+    if viewer.is_some_and(|mode| mode.0) {
+        return;
+    }
     // A tab in the bar, or one in an open folder's list (`tab_folders`).
     let tab = q
         .get(ev.entity)

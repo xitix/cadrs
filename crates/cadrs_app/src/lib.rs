@@ -167,6 +167,8 @@ pub mod view_options;
 pub mod viewport;
 pub mod viewport_menu;
 pub mod walk;
+#[cfg(target_arch = "wasm32")]
+pub mod web_api;
 pub mod window_title;
 pub mod workspaces;
 
@@ -958,6 +960,12 @@ impl ActiveDocument {
     }
 }
 
+#[derive(Resource, Default)]
+pub struct ViewerMode(pub bool);
+
+#[derive(Resource, Default)]
+pub struct MinimalMode(pub bool);
+
 pub struct CadrsAppPlugin;
 
 impl Plugin for CadrsAppPlugin {
@@ -981,7 +989,9 @@ impl Plugin for CadrsAppPlugin {
             .world_mut()
             .get_resource_or_insert_with(feature_flags::RunFeatureFlags::default);
         run.0.social |= env.social;
-        app.init_state::<AppState>()
+        app.init_resource::<ViewerMode>()
+            .init_resource::<MinimalMode>()
+            .init_state::<AppState>()
             .add_sub_state::<sketch::PartStudioMode>()
             .add_plugins((
                 sketch::SketchPlugin,

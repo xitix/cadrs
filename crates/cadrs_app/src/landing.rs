@@ -380,8 +380,10 @@ type SocialCallsParam<'w> = Option<Res<'w, crate::social_area::SocialCalls>>;
 fn relanguage(
     mut last: Local<(&'static str, bool)>,
     q_root: Query<Entity, With<LandingRoot>>,
-    (commands, theme, profile, panel, market, features, social): (
+    (commands, viewer, minimal, theme, profile, panel, market, features, social): (
         Commands,
+        Option<Res<crate::ViewerMode>>,
+        Option<Res<crate::MinimalMode>>,
         Res<Theme>,
         Res<UserProfile>,
         Res<public_panel::PublicPanel>,
@@ -399,11 +401,23 @@ fn relanguage(
     for root in &q_root {
         commands.entity(root).despawn();
     }
-    spawn_landing(commands, theme, profile, panel, market, features, social);
+    spawn_landing(
+        commands,
+        viewer,
+        minimal,
+        theme,
+        profile,
+        panel,
+        market,
+        features,
+        social,
+    );
 }
 
 fn spawn_landing(
     mut commands: Commands,
+    viewer: Option<Res<crate::ViewerMode>>,
+    minimal: Option<Res<crate::MinimalMode>>,
     theme: Res<Theme>,
     profile: Res<UserProfile>,
     panel: Res<public_panel::PublicPanel>,
@@ -411,6 +425,7 @@ fn spawn_landing(
     features: crate::feature_flags::InForce,
     social: SocialCallsParam,
 ) {
+
     let t = theme.clone();
     // The Shops pane, while shops are on and the social area is there.
     let shops = social.filter(|_| features.social()).map(|c| c.shops_pane);
@@ -451,7 +466,9 @@ fn spawn_landing(
                 },
             ))
             .with_children(|page| {
-                actions(page, &t);
+                if !viewer.as_ref().is_some_and(|mode| mode.0) && !minimal.as_ref().is_some_and(|mode| mode.0) {
+                    actions(page, &t);
+                }
                 page.spawn(Node {
                     flex_grow: 1.0,
                     min_height: Val::Px(0.0),
@@ -459,7 +476,12 @@ fn spawn_landing(
                     ..default()
                 })
                 .with_children(|body| {
-                    documents_card(body, &t);
+                    if !viewer.as_ref().is_some_and(|mode| mode.0)
+                        && !minimal.as_ref().is_some_and(|mode| mode.0)
+                    {
+                        documents_card(body, &t);
+                        public_panel::public_card(body, &t, &panel);
+                    }
                     market::market_card(body, &t, &panel, &market, shops);
                 });
             });
