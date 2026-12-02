@@ -29,7 +29,7 @@
   #status.done { display: none; }
   /* The embedder's close control (`?host-controls=1` in a frame; see `hostControls` below): a
      pill on the top bar's row, between the app's own top-left menu and its top-right buttons. */
-  #host-close { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 30;
+  #host-close { position: fixed; top: 14px; right: 14px; left: auto; z-index: 30;
     display: none; align-items: center; justify-content: center; width: 32px; height: 32px;
     padding: 0; border: 1px solid var(--bar); border-radius: 10px; background: var(--bg);
     color: var(--fg); cursor: pointer; }
@@ -52,7 +52,7 @@
        stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
 </button>
 <script type="module">
-  import { listenForDrops, openFiles } from "./files.js";
+  import { listenForDrops, openFiles } from "./files.js?v=20261201";
 
   const status = document.getElementById("status");
   const message = document.getElementById("message");
@@ -195,8 +195,8 @@
     };
     try {
       const [{ default: init }, module, files] = await Promise.all([
-        import(`./${name}.js?v=20261122`),
-        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261122`, import.meta.url)),
+        import(`./${name}.js?v=20261201`),
+        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261201`, import.meta.url)),
         openFiles(),
       ]);
       // `cadrs_fs` takes the files from here when the app first reads one.
