@@ -48,12 +48,9 @@ names=(--remove-name-section)
 # and compressed (the page unpacks it as it downloads, `index.html`) before the next is built.
 build() {
     cargo build -r --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F "$1"
-    # wasm-bindgen needs about 20x the wasm's size in memory. The release wasm carries large
-    # name/debug custom sections that it does not need; strip them first (wabt is installed by
-    # the build workflow; a local build may set PATH to its wasm-strip).
-    if command -v wasm-strip >/dev/null 2>&1; then
-        wasm-strip target/wasm32-unknown-unknown/release/cadrs.wasm
-    fi
+    # Do not strip custom sections before wasm-bindgen: `wasm-strip` removes
+    # `__wasm_bindgen_unstable`, which wasm-bindgen needs. Memory is handled by the CI swap and
+    # by building one variant/job at a time.
     wasm-bindgen --target web --no-typescript "${names[@]}" --remove-producers-section \
         --out-name "$2" --out-dir "$out" target/wasm32-unknown-unknown/release/cadrs.wasm
     gzip -9 -f "$out/$2_bg.wasm"

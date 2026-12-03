@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo rm -f /var/lib/man-db/auto-update
           sudo -E apt-get update
-          sudo -E apt-get install -y --no-install-recommends clang mold wabt < /dev/null
+          sudo -E apt-get install -y --no-install-recommends clang mold < /dev/null
 
       - name: Rust toolchain
         run: rustup toolchain install && rustc -V
