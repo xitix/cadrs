@@ -85,14 +85,16 @@ jobs:
             --title "cadrs web $TAG" \
             --notes "Automatic web build from ${GITHUB_SHA}."
 
-      - name: Move latest-web tag and release
+      - name: Move latest-web release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git tag -f latest-web
-          git push origin refs/tags/latest-web --force
-          gh release delete latest-web --yes || true
+          # Do not push a tag with git: the GITHUB_TOKEN cannot create or update a ref
+          # whose tree changes .github/workflows (it lacks the `workflows` permission).
+          # The Releases API creates the tag for us, as it does for the dated release above.
+          gh release delete latest-web --yes --cleanup-tag || true
           gh release create latest-web \
             cadrs-web-bundle.tar.gz SHA256SUMS \
+            --target "$GITHUB_SHA" \
             --title "Latest cadrs web build" \
             --notes "Latest web build from ${GITHUB_SHA}; also available as a dated web-* release."
