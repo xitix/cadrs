@@ -74,6 +74,10 @@ pub mod manipulator;
 pub mod mass_props;
 pub mod material_dialog;
 pub mod sketch3d_ui;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod solidworks_import;
+#[cfg(target_arch = "wasm32")]
+#[path = "solidworks_import_wasm.rs"]
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).

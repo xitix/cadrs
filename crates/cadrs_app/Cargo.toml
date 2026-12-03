@@ -11,8 +11,6 @@ blake3.workspace = true
 resvg.workspace = true
 bevy.workspace = true
 cadrs_core.workspace = true
-cadrs_solidworks.workspace = true
-cadrs_cadir.workspace = true
 cadrs_sheetmetal.workspace = true
 cadrs_sketch.workspace = true
 cadrs_vars.workspace = true
@@ -53,6 +51,8 @@ wasm-bindgen-futures.workspace = true
 wasm-bindgen.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cadrs_cadir.workspace = true
+cadrs_solidworks.workspace = true
 cadrs_mcp.workspace = true
 # Updates from GitHub releases (`update`).
 ureq.workspace = true
