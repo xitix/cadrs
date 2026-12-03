@@ -87,7 +87,7 @@ pub fn run() -> AppExit {
         .insert_resource(cadrs_app_eda::UserLibraries::load(Some(PathBuf::from(
             LIBRARIES,
         ))));
-    if quick_start() {
+    if search_flag("quick-start") {
         app.insert_resource(cadrs_app::QuickStart);
     }
     if search_flag("viewer") {
