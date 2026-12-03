@@ -93,8 +93,9 @@ jobs:
           # whose tree changes .github/workflows (it lacks the `workflows` permission).
           # The Releases API creates the tag for us, as it does for the dated release above.
           gh release delete latest-web --yes --cleanup-tag || true
+          # No --target: GITHUB_TOKEN may not create a tag whose commit changes workflow files.
+          # The assets are built from this run; the notes record the exact SHA.
           gh release create latest-web \
             cadrs-web-bundle.tar.gz SHA256SUMS \
-            --target "$GITHUB_SHA" \
             --title "Latest cadrs web build" \
-            --notes "Latest web build from ${GITHUB_SHA}; also available as a dated web-* release."
+            --notes "Built from ${GITHUB_SHA}; the tag points at the default branch, the assets are from this run. Also available as a dated web-* release."
