@@ -52,13 +52,9 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: cadrs-web-release
-
       - name: Build the browser bundle
         env:
-          CARGO_BUILD_JOBS: "1"
+          CARGO_BUILD_JOBS: "2"
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: |
           bash tools/web/build.sh target/web
