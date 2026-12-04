@@ -970,6 +970,12 @@ pub struct ViewerMode(pub bool);
 #[derive(Resource, Default)]
 pub struct MinimalMode(pub bool);
 
+/// The make3d web app: no public documents and no peer-to-peer sharing. The landing page keeps
+/// only the user's own documents; the network plugin is not added by `cadrs::web`, so the
+/// network button stays hidden.
+#[derive(Resource, Default)]
+pub struct WebLite(pub bool);
+
 pub struct CadrsAppPlugin;
 
 impl Plugin for CadrsAppPlugin {

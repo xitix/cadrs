@@ -70,17 +70,9 @@ pub fn run() -> AppExit {
         }
     }
     cadrs_fs::web::set_downloads(Some(DOWNLOADS.into()));
-    // Sharing, collaboration and public documents, as in the app: iroh over its relays (a page
-    // has no UDP). The identity in use names the key, kept with the documents; the page goes
-    // online when the user connects, or at start with *Connect when cadrs starts*.
-    let root = PathBuf::from(DOCUMENTS);
-    let ids = cadrs_app::identity::load(&root);
-    app.add_plugins(cadrs_net::NetPlugin {
-        identity: Some(ids.key_path(&root)),
-        display_name: ids.active().name.clone(),
-        relays: Default::default(),
-        autostart: cadrs_core::preferences::Preferences::load(&root).autoconnect_p2p,
-    });
+    // make3d's page is the editor alone: no peer-to-peer plugin, no public documents. Without
+    // `cadrs_net::NetPlugin` the network button reads Unavailable and hides itself.
+    app.insert_resource(cadrs_app::WebLite(true));
     app.insert_resource(DocumentStore(Store::new(DOCUMENTS)))
         .insert_resource(ExportDirOverride(Some(DOWNLOADS.into())))
         .insert_resource(cadrs_ui::file_picker::NativeFileDialogs(true))

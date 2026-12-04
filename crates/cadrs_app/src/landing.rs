@@ -378,9 +378,9 @@ type SocialCallsParam<'w> = Option<Res<'w, crate::social_area::SocialCalls>>;
 
 #[allow(clippy::type_complexity)]
 fn relanguage(
-    mut last: Local<(&'static str, bool)>,
+    mut last: Local<(&'static str, bool, bool)>,
     q_root: Query<Entity, With<LandingRoot>>,
-    (commands, viewer, minimal, theme, profile, panel, market, features, social): (
+    (commands, viewer, minimal, theme, profile, panel, market, features, lite, social): (
         Commands,
         Option<Res<crate::ViewerMode>>,
         Option<Res<crate::MinimalMode>>,
@@ -389,10 +389,11 @@ fn relanguage(
         Res<public_panel::PublicPanel>,
         Res<market::Market>,
         crate::feature_flags::InForce,
+        Option<Res<crate::WebLite>>,
         SocialCallsParam,
     ),
 ) {
-    let now = (cadrs_ui::i18n::language(), features.social());
+    let now = (cadrs_ui::i18n::language(), features.social(), lite.as_ref().is_some_and(|l| l.0));
     let before = std::mem::replace(&mut *last, now);
     if before.0.is_empty() || before == now {
         return;
@@ -410,6 +411,7 @@ fn relanguage(
         panel,
         market,
         features,
+        lite,
         social,
     );
 }
@@ -423,8 +425,10 @@ fn spawn_landing(
     panel: Res<public_panel::PublicPanel>,
     market: Res<market::Market>,
     features: crate::feature_flags::InForce,
+    lite: Option<Res<crate::WebLite>>,
     social: SocialCallsParam,
 ) {
+    let lite = lite.as_ref().is_some_and(|l| l.0);
 
     let t = theme.clone();
     // The Shops pane, while shops are on and the social area is there.
@@ -480,9 +484,13 @@ fn spawn_landing(
                         && !minimal.as_ref().is_some_and(|mode| mode.0)
                     {
                         documents_card(body, &t);
-                        public_panel::public_card(body, &t, &panel);
+                        if !lite {
+                            public_panel::public_card(body, &t, &panel);
+                        }
                     }
-                    market::market_card(body, &t, &panel, &market, shops);
+                    if !lite {
+                        market::market_card(body, &t, &panel, &market, shops);
+                    }
                 });
             });
         });

@@ -58,7 +58,7 @@
   if (new URLSearchParams(location.search).has("phone")) {
     location.replace("phone.html" + location.hash);
   }
-  import { listenForDrops, openFiles } from "./files.js?v=20261201";
+  import { listenForDrops, openFiles } from "./files.js?v=20261203";
 
   const status = document.getElementById("status");
   const message = document.getElementById("message");
@@ -202,8 +202,8 @@
     };
     try {
       const [{ default: init }, module, files] = await Promise.all([
-        import(`./${name}.js?v=20261201`),
-        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261201`, import.meta.url)),
+        import(`./${name}.js?v=20261203`),
+        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261203`, import.meta.url)),
         openFiles(),
       ]);
       // `cadrs_fs` takes the files from here when the app first reads one.
