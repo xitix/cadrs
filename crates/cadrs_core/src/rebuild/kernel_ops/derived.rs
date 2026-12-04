@@ -72,7 +72,8 @@ fn unique(base: &str, taken: &[String]) -> String {
 
 impl Rebuilder {
     /// A Derived feature: the source rebuilt, then its selected parts, sketches, planes and mate
-    /// connectors copied onto each location.
+    /// connectors copied onto each location. A Custom feature's copies are then merged with its
+    /// targets ([`DerivedFeature::merge`]): a Boolean of them, as one feature.
     pub(in crate::rebuild) fn derived(
         &mut self,
         before: &[Feature],
@@ -83,6 +84,66 @@ impl Rebuilder {
         if let Some(p) = d.problem() {
             return Err(p.into());
         }
+        let copied = self.derived_copies(before, id, d, state)?;
+        let Some(m) = &d.merge else {
+            return Ok(copied);
+        };
+        let release = |this: &mut Self, owned: &[BodyId]| {
+            for b in owned {
+                this.kernel.release(*b);
+            }
+        };
+        if m.targets.iter().any(|t| state.part(*t).is_none()) {
+            release(self, &copied.owned);
+            return Err("A part to merge with no longer exists".into());
+        }
+        let copies: Vec<PartId> = copied
+            .state
+            .parts
+            .iter()
+            .filter(|p| state.part(p.part.id).is_none() && p.body.is_some())
+            .map(|p| p.part.id)
+            .collect();
+        if copies.is_empty() {
+            release(self, &copied.owned);
+            return Err("The custom feature's Part Studio has no parts to merge".into());
+        }
+        // A union's tools are every part it joins (the targets first, so a target keeps its
+        // identity); a cut's or an intersection's are the copies.
+        let (tools, targets) = match m.op {
+            crate::document::BooleanKind::Union => (
+                m.targets.iter().copied().chain(copies).collect(),
+                Vec::new(),
+            ),
+            _ => (copies, m.targets.clone()),
+        };
+        let b = crate::document::BooleanFeature {
+            op: m.op,
+            tools,
+            targets,
+            ..Default::default()
+        };
+        match self.boolean(id, &b, &copied.state) {
+            Ok(mut o) => {
+                o.owned.extend(copied.owned);
+                o.warning = o.warning.or(copied.warning);
+                Ok(o)
+            }
+            Err(e) => {
+                release(self, &copied.owned);
+                Err(e)
+            }
+        }
+    }
+
+    /// [`Self::derived`]'s copies.
+    fn derived_copies(
+        &mut self,
+        before: &[Feature],
+        id: FeatureId,
+        d: &DerivedFeature,
+        state: &Arc<State>,
+    ) -> Result<Output, String> {
         if let Some(b) = &d.board {
             return self.derived_board(before, id, d, b, state);
         }
@@ -166,7 +227,7 @@ impl Rebuilder {
                             id: pid,
                             feature: id,
                             name,
-                            solid: Arc::new(solid),
+                            solid: Arc::new(solid).into(),
                             mass: None,
                             features: vec![id],
                             source: None,
@@ -232,7 +293,7 @@ impl Rebuilder {
                         name,
                         kind: sp.part.kind,
                         palette: sp.part.palette,
-                        solid: Arc::new(solid),
+                        solid: Arc::new(solid).into(),
                         mass: Some(mass),
                         features: vec![id],
                         source: None,
@@ -543,7 +604,7 @@ impl Rebuilder {
                     name,
                     kind: PartKind::Solid,
                     palette,
-                    solid: Arc::new(solid),
+                    solid: Arc::new(solid).into(),
                     mass: Some(mass),
                     features: vec![id],
                     source: None,
@@ -571,11 +632,11 @@ impl Rebuilder {
             let before_parts: Vec<(PartId, Arc<crate::solid::Solid>)> = state
                 .parts
                 .iter()
-                .map(|p| (p.part.id, p.part.solid.clone()))
+                .map(|p| (p.part.id, p.part.solid.arc()))
                 .chain(earlier.iter().cloned())
                 .collect();
             if let Some(p) = next.parts.last() {
-                earlier.push((p.part.id, p.part.solid.clone()));
+                earlier.push((p.part.id, p.part.solid.arc()));
             }
             let frame = PlaneFrame {
                 origin: board3d::apply(&m, [0.0; 3]),
@@ -603,7 +664,7 @@ impl Rebuilder {
                         name,
                         kind: PartKind::Solid,
                         palette,
-                        solid,
+                        solid: solid.into(),
                         mass,
                         features: vec![id],
                         source: None,
@@ -634,7 +695,7 @@ impl Rebuilder {
                     next.parts
                         .iter()
                         .find(|p| p.part.id == b.part)
-                        .map(|p| (b.part, &p.part.solid))
+                        .map(|p| (b.part, p.part.solid.as_arc()))
                 })
                 .collect();
             if later.is_empty() {

@@ -414,6 +414,48 @@ coded_choice!(GridStyle {
     Lines => "lines",
 });
 
+/// What two fingers swiped on a touchpad do to a 3D view (Preferences › Navigation ›
+/// Touchpad, issue #230). A flat view (a drawing's sheet, a board, a node graph) is panned
+/// where a 3D view is rotated. A pinch, or Ctrl with the swipe, always zooms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TouchpadSwipe {
+    /// Rotates the view; with Shift, pans it.
+    #[default]
+    Rotate,
+    /// Pans the view; with Shift, rotates it.
+    Pan,
+    /// Zooms, as the mouse wheel does (what a swipe did before there were gestures); with
+    /// Shift, pans.
+    Zoom,
+}
+
+coded_choice!(TouchpadSwipe {
+    Rotate => "rotate",
+    Pan => "pan",
+    Zoom => "zoom",
+});
+
+/// Which device scrolls (Preferences › Navigation › Touchpad): a mouse wheel zooms, a
+/// touchpad's two fingers do what [`TouchpadSwipe`] says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ScrollDevice {
+    /// Told from the scroll: a wheel scrolls in lines and a touchpad in pixels where the system
+    /// says so (macOS, Wayland); in a browser, by how far each scroll goes. Where a touchpad
+    /// scrolls in lines as a wheel does (X11, Windows) it is taken for a wheel.
+    #[default]
+    Automatic,
+    /// Every scroll is a mouse wheel's.
+    Wheel,
+    /// Every scroll is a touchpad's.
+    Touchpad,
+}
+
+coded_choice!(ScrollDevice {
+    Automatic => "automatic",
+    Wheel => "wheel",
+    Touchpad => "touchpad",
+});
+
 /// Who may call the MCP server while it is on (Preferences › AI assistants › Access).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum McpAccess {
@@ -538,6 +580,41 @@ coded_choice!(FrameStatsMode {
     Details => "details",
 });
 
+/// How finely the parts of a big scene are drawn (Preferences › Interface › Display
+/// quality): [`crate::display::DisplaySetting`] as a choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DisplayChoice {
+    /// By each part's size on screen, coarser while the view is slow.
+    #[default]
+    Automatic,
+    Draft,
+    Low,
+    Medium,
+    /// Every part as a Part Studio shows it.
+    Full,
+}
+
+coded_choice!(DisplayChoice {
+    Automatic => "automatic",
+    Draft => "draft",
+    Low => "low",
+    Medium => "medium",
+    Full => "full",
+});
+
+impl DisplayChoice {
+    pub fn setting(self) -> crate::display::DisplaySetting {
+        use crate::display::{DisplayQuality, DisplaySetting};
+        match self {
+            Self::Automatic => DisplaySetting::Automatic,
+            Self::Draft => DisplaySetting::Fixed(DisplayQuality::Draft),
+            Self::Low => DisplaySetting::Fixed(DisplayQuality::Low),
+            Self::Medium => DisplaySetting::Fixed(DisplayQuality::Medium),
+            Self::Full => DisplaySetting::Fixed(DisplayQuality::Full),
+        }
+    }
+}
+
 /// The local preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -608,6 +685,12 @@ pub struct Preferences {
     /// rolling it away from you zooms in. Every view the wheel zooms follows it.
     #[serde(default)]
     pub invert_wheel_zoom: bool,
+    /// What two fingers swiped on a touchpad do to a 3D view ([`TouchpadSwipe`]).
+    #[serde(default)]
+    pub touchpad_swipe: TouchpadSwipe,
+    /// Which device scrolls, where it can't be told ([`ScrollDevice`]).
+    #[serde(default)]
+    pub scroll_device: ScrollDevice,
     /// Sketch points snap to the 3D view's grid (its step follows the zoom) where nothing else
     /// snaps (issue #140). Off unless the user turns it on.
     #[serde(default)]
@@ -618,6 +701,9 @@ pub struct Preferences {
     /// What the frame-stats panel shows ([`FrameStatsMode`]); nothing unless asked for.
     #[serde(default)]
     pub frame_stats: FrameStatsMode,
+    /// How finely the parts of a big scene are drawn ([`DisplayChoice`]).
+    #[serde(default)]
+    pub display_quality: DisplayChoice,
     /// How the origin is drawn ([`OriginStyle`]).
     #[serde(default)]
     pub origin: OriginStyle,
@@ -641,6 +727,9 @@ pub struct Preferences {
     /// flags).
     #[serde(default)]
     pub feature_flags: FeatureFlags,
+    /// Kernel work on another peer, and for others (the P2P compute flags, issue #146).
+    #[serde(default)]
+    pub compute: ComputePreferences,
 }
 
 /// Feature flags: experimental work, off for everyone unless they opt in, so it can ship before
@@ -652,19 +741,192 @@ pub struct FeatureFlags {
     /// marketplace's shops, contacts, linked devices, credits and the public chat.
     #[serde(default)]
     pub social: bool,
+    /// P2P Compute Use: rebuilds and the other kernel work go to a peer of
+    /// [`ComputePreferences::peers`], while one can be reached (this machine's kernel otherwise).
+    #[serde(default)]
+    pub p2p_compute_use: bool,
+    /// P2P Compute Provide: this machine does the kernel work of the peers in
+    /// [`ComputePreferences::allowed`], while cadrs runs and is online.
+    #[serde(default)]
+    pub p2p_compute_provide: bool,
 }
 
 impl FeatureFlags {
     /// Every flag's name, as `CADRS_FEATURE_FLAGS` and a scenario's `feature_flags` give it.
-    pub const NAMES: [&'static str; 1] = ["social"];
+    pub const NAMES: [&'static str; 3] = ["social", "p2p_compute_use", "p2p_compute_provide"];
 
     /// Turns the flag called `name` on or off; `false` when there is no such flag.
     pub fn set(&mut self, name: &str, on: bool) -> bool {
         match name.trim() {
             "social" => self.social = on,
+            "p2p_compute_use" => self.p2p_compute_use = on,
+            "p2p_compute_provide" => self.p2p_compute_provide = on,
             _ => return false,
         }
         true
+    }
+
+    /// The flags on in `self` or in `other`.
+    pub fn or(self, other: FeatureFlags) -> FeatureFlags {
+        FeatureFlags {
+            social: self.social || other.social,
+            p2p_compute_use: self.p2p_compute_use || other.p2p_compute_use,
+            p2p_compute_provide: self.p2p_compute_provide || other.p2p_compute_provide,
+        }
+    }
+}
+
+/// Where kernel work goes besides this machine (issue #146), with the P2P compute flags
+/// ([`FeatureFlags::p2p_compute_use`], [`FeatureFlags::p2p_compute_provide`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComputePreferences {
+    /// While peers compute for this machine, it computes each job too and the first answer is
+    /// taken (never slower than working alone); off, it leaves the work to them and computes
+    /// only what they can't.
+    #[serde(default = "default_true")]
+    pub here_too: bool,
+    /// The peers whose kernels this machine uses (their cadrs IDs): each Part Studio has its
+    /// home on one of them (the same on every machine listing the same peers), and the features
+    /// a rebuild computes side by side are spread over them all.
+    #[serde(default)]
+    pub peers: PeerList,
+    /// The peers this machine computes for (their cadrs IDs). Nobody else is served.
+    #[serde(default)]
+    pub allowed: PeerList,
+}
+
+impl Default for ComputePreferences {
+    fn default() -> Self {
+        Self {
+            here_too: true,
+            peers: PeerList::default(),
+            allowed: PeerList::default(),
+        }
+    }
+}
+
+/// A peer's cadrs ID: its node's public key, written as 64 hexadecimal digits (as iroh writes
+/// it; this crate doesn't depend on iroh, which checks that it is a key).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PeerId(pub [u8; 32]);
+
+impl PeerId {
+    /// The ID in `text` (64 hexadecimal digits, spaces around it ignored).
+    pub fn parse(text: &str) -> Option<PeerId> {
+        let t = text.trim().as_bytes();
+        if t.len() != 64 {
+            return None;
+        }
+        let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        let mut out = [0u8; 32];
+        for (i, pair) in t.chunks(2).enumerate() {
+            out[i] = digit(pair[0])? << 4 | digit(pair[1])?;
+        }
+        Some(PeerId(out))
+    }
+
+    /// The first ten digits, for a short mention.
+    pub fn short(&self) -> String {
+        self.to_string()[..10].to_string()
+    }
+}
+
+impl std::fmt::Display for PeerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for b in self.0 {
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for PeerId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for PeerId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        PeerId::parse(&text).ok_or_else(|| serde::de::Error::custom("not a cadrs ID"))
+    }
+}
+
+/// Up to [`PeerList::MAX`] cadrs IDs, saved as their texts. (A fixed number, so the preferences
+/// stay a plain value to copy, as [`IpList`].)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PeerList([Option<PeerId>; PeerList::MAX]);
+
+/// Why a text isn't a [`PeerList`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerListError {
+    /// This piece of it isn't a cadrs ID.
+    NotAnId(String),
+    /// It names more than [`PeerList::MAX`].
+    TooMany,
+}
+
+impl PeerList {
+    /// How many IDs a list holds.
+    pub const MAX: usize = 16;
+
+    /// The IDs of a text: separated by commas, spaces or new lines, each one once. Says which
+    /// piece is not a cadrs ID, or that there are too many.
+    pub fn parse(text: &str) -> Result<PeerList, PeerListError> {
+        let mut list = PeerList::default();
+        let mut n = 0;
+        for piece in text
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+        {
+            let id =
+                PeerId::parse(piece).ok_or_else(|| PeerListError::NotAnId(piece.to_string()))?;
+            if list.contains(&id) {
+                continue;
+            }
+            if n == Self::MAX {
+                return Err(PeerListError::TooMany);
+            }
+            list.0[n] = Some(id);
+            n += 1;
+        }
+        Ok(list)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = PeerId> + '_ {
+        self.0.iter().flatten().copied()
+    }
+
+    pub fn contains(&self, id: &PeerId) -> bool {
+        self.iter().any(|known| known == *id)
+    }
+
+    /// The IDs, separated by commas: what [`PeerList::parse`] reads.
+    pub fn text(&self) -> String {
+        self.iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+impl Serialize for PeerList {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.iter().map(|id| id.to_string()))
+    }
+}
+
+impl<'de> Deserialize<'de> for PeerList {
+    /// (A text that is no cadrs ID, from a hand-edited file, is left out; the others kept.)
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let texts = Vec::<String>::deserialize(d)?;
+        let mut list = PeerList::default();
+        let ids = texts.iter().filter_map(|t| PeerId::parse(t));
+        for (slot, id) in list.0.iter_mut().zip(ids) {
+            *slot = Some(id);
+        }
+        Ok(list)
     }
 }
 
@@ -782,9 +1044,12 @@ impl Default for Preferences {
             orbit_about_pointer: true,
             sketch_view_normal: false,
             invert_wheel_zoom: false,
+            touchpad_swipe: TouchpadSwipe::default(),
+            scroll_device: ScrollDevice::default(),
             snap_to_grid: false,
             grid: GridStyle::default(),
             frame_stats: FrameStatsMode::default(),
+            display_quality: DisplayChoice::default(),
             origin: OriginStyle::default(),
             space_mouse_zoom: SpaceMouseZoom::default(),
             space_mouse_speed: default_space_mouse_speed(),
@@ -792,6 +1057,7 @@ impl Default for Preferences {
             icons: IconStyle::default(),
             edge_tool: EdgeTool::default(),
             feature_flags: FeatureFlags::default(),
+            compute: ComputePreferences::default(),
         }
     }
 }
@@ -899,6 +1165,25 @@ mod tests {
         // A file from before the setting reads with it off.
         let old: Preferences = ron::from_str("(mouse: Onshape)").unwrap();
         assert!(!old.invert_wheel_zoom);
+    }
+
+    /// A file from before the touchpad's settings, and one from a newer cadrs with a choice
+    /// this one doesn't know, read with the defaults and nothing else lost.
+    #[test]
+    fn the_touchpad_settings_default_to_rotate_and_automatic() {
+        let old: Preferences = ron::from_str("(mouse: SolidWorks)").unwrap();
+        assert_eq!(old.touchpad_swipe, TouchpadSwipe::Rotate);
+        assert_eq!(old.scroll_device, ScrollDevice::Automatic);
+        let newer: Preferences = ron::from_str(
+            "(mouse: SolidWorks, touchpad_swipe: \"roll\", scroll_device: \"touchpad\")",
+        )
+        .unwrap();
+        assert_eq!(newer.touchpad_swipe, TouchpadSwipe::Rotate);
+        assert_eq!(newer.scroll_device, ScrollDevice::Touchpad);
+        assert_eq!(newer.mouse, MousePreset::SolidWorks);
+        for swipe in TouchpadSwipe::ALL {
+            assert_eq!(TouchpadSwipe::from_code(swipe.code()), Some(*swipe));
+        }
     }
 
     #[test]
@@ -1040,6 +1325,59 @@ mod tests {
     }
 
     #[test]
+    fn the_p2p_compute_flags_are_off_and_named() {
+        let d = Preferences::default();
+        assert!(!d.feature_flags.p2p_compute_use && !d.feature_flags.p2p_compute_provide);
+        assert_eq!(d.compute, ComputePreferences::default());
+        let mut f = FeatureFlags::default();
+        assert!(f.set("p2p_compute_use", true) && f.p2p_compute_use && !f.p2p_compute_provide);
+        assert!(f.set(" p2p_compute_provide", true) && f.p2p_compute_provide);
+        assert!(!f.set("p2p_compute", true));
+        assert_eq!(
+            FeatureFlags::default().or(FeatureFlags {
+                p2p_compute_use: true,
+                ..Default::default()
+            }),
+            FeatureFlags {
+                p2p_compute_use: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_cadrs_id_is_64_hexadecimal_digits() {
+        let text = "a560c0cfdeaac54cde945476f851486bbdf584adc280c4120616b06a6b10ba6f";
+        let id = PeerId::parse(text).unwrap();
+        assert_eq!(id.to_string(), text);
+        assert_eq!(id.short(), "a560c0cfde");
+        assert_eq!(
+            PeerId::parse(&format!("  {}\n", text.to_uppercase())),
+            Some(id)
+        );
+        assert_eq!(PeerId::parse(&text[1..]), None);
+        assert_eq!(PeerId::parse(&text.replace('a', "g")), None);
+        // A list: separated by commas, spaces or lines, each once; a bad piece is named.
+        let other = "01".repeat(32);
+        let list = PeerList::parse(&format!("{text},\n{other} {text}")).unwrap();
+        assert_eq!(list.iter().count(), 2);
+        assert!(list.contains(&id));
+        assert_eq!(list.text(), format!("{text}, {other}"));
+        assert_eq!(
+            PeerList::parse("ab, nope").unwrap_err(),
+            PeerListError::NotAnId("ab".into())
+        );
+        let many: Vec<String> = (0..=PeerList::MAX).map(|i| format!("{i:064x}")).collect();
+        assert_eq!(
+            PeerList::parse(&many.join(" ")).unwrap_err(),
+            PeerListError::TooMany
+        );
+        // A hand-edited file's bad ID is left out, the others kept.
+        let read: PeerList = ron::from_str(&format!("[\"{text}\", \"junk\"]")).unwrap();
+        assert_eq!(read.text(), text);
+    }
+
+    #[test]
     fn preferences_round_trip_through_the_store_root() {
         let dir = std::env::temp_dir().join(format!("cadrs-prefs-test-{}", std::process::id()));
         let _ = cadrs_fs::remove_dir_all(&dir);
@@ -1068,16 +1406,29 @@ mod tests {
             orbit_about_pointer: false,
             sketch_view_normal: true,
             invert_wheel_zoom: true,
+            touchpad_swipe: TouchpadSwipe::Pan,
+            scroll_device: ScrollDevice::Touchpad,
             snap_to_grid: true,
             grid: GridStyle::Off,
             frame_stats: FrameStatsMode::Fps,
+            display_quality: DisplayChoice::Low,
             origin: OriginStyle::Axes,
             space_mouse_zoom: SpaceMouseZoom::ForwardBackward,
             space_mouse_speed: 150,
             gizmo: GizmoStyle::WireCube,
             icons: IconStyle::Mono,
             edge_tool: EdgeTool::Chamfer,
-            feature_flags: FeatureFlags { social: true },
+            feature_flags: FeatureFlags {
+                social: true,
+                p2p_compute_use: true,
+                p2p_compute_provide: true,
+            },
+            compute: ComputePreferences {
+                here_too: false,
+                peers: PeerList::parse(&"ab".repeat(32)).unwrap(),
+                allowed: PeerList::parse(&format!("{}, {}", "01".repeat(32), "FE".repeat(32)))
+                    .unwrap(),
+            },
         };
         p.save(&dir).unwrap();
         assert_eq!(Preferences::load(&dir), p);
@@ -1133,6 +1484,29 @@ mod tests {
 
     /// The grid and the frame panel are saved by code; one this cadrs doesn't know (a newer
     /// one's) reads as the default and keeps the other preferences.
+    #[test]
+    fn the_display_quality_is_saved_by_its_code() {
+        use crate::display::{DisplayQuality, DisplaySetting};
+        let p: Preferences = ron::from_str("()").unwrap();
+        assert_eq!(p.display_quality, DisplayChoice::Automatic);
+        assert_eq!(p.display_quality.setting(), DisplaySetting::Automatic);
+        let p: Preferences = ron::from_str(r#"(display_quality: "draft")"#).unwrap();
+        assert_eq!(p.display_quality, DisplayChoice::Draft);
+        assert_eq!(
+            p.display_quality.setting(),
+            DisplaySetting::Fixed(DisplayQuality::Draft)
+        );
+        let text = ron::to_string(&p).unwrap();
+        assert!(text.contains(r#"display_quality:"draft""#), "{text}");
+        // One a newer cadrs wrote reads as the default.
+        let p: Preferences = ron::from_str(r#"(display_quality: "finest")"#).unwrap();
+        assert_eq!(p.display_quality, DisplayChoice::Automatic);
+        // Each choice is the setting of its name.
+        for c in DisplayChoice::ALL {
+            assert_eq!(c.code(), c.setting().key());
+        }
+    }
+
     #[test]
     fn grid_and_frame_stats_read_by_code() {
         let p = Preferences::default();

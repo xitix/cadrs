@@ -897,6 +897,7 @@ impl Feature {
             FeatureKind::FaceBlend(x) => x.problem().is_none(),
             FeatureKind::Fill(x) => x.problem().is_none(),
             FeatureKind::Thread(x) => x.problem().is_none(),
+            FeatureKind::Rib(x) => x.problem().is_none(),
             FeatureKind::Gear(x) => x.problem().is_none(),
             FeatureKind::Frame(x) => x.problem().is_none(),
             FeatureKind::FrameTrim(x) => x.problem().is_none(),
@@ -949,6 +950,7 @@ impl Feature {
             FeatureKind::FaceBlend(x) => x.problem(),
             FeatureKind::Fill(x) => x.problem(),
             FeatureKind::Thread(x) => x.problem(),
+            FeatureKind::Rib(x) => x.problem(),
             FeatureKind::Gear(x) => x.problem(),
             FeatureKind::Frame(x) => x.problem(),
             FeatureKind::FrameTrim(x) => x.problem(),
@@ -1197,6 +1199,7 @@ impl Feature {
             FeatureKind::FaceBlend(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::Fill(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::Thread(x) => x.parents().into_iter().for_each(&mut add),
+            FeatureKind::Rib(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::Frame(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::FrameTrim(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::CutList(x) => x.parents().into_iter().for_each(&mut add),
@@ -1386,6 +1389,8 @@ pub enum FeatureKind {
     Fill(crate::surfacing::FillFeature),
     /// A modelled screw thread on a cylinder or in a hole ([`crate::thread`]).
     Thread(crate::thread::ThreadFeature),
+    /// A wall along sketch curves up to the part (Onshape's Rib).
+    Rib(crate::rib::RibFeature),
     /// Gear teeth, as a new part or cut into a face of one ([`crate::gear`]).
     Gear(crate::gear::GearFeature),
     /// Structural members along curves, one part each, joined at their corners (issue #266;
@@ -1788,6 +1793,10 @@ pub struct ExtrudeFeature {
     /// with curves here extrudes only those.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<(FeatureId, CurveId)>,
+    /// A surface's profile of curves in space (helices, 3D sketches, part edges) instead of
+    /// regions or faces: each extruded along `direction` into a face of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_curves: Vec<crate::advanced::PathRef>,
     #[serde(default)]
     pub body: BodyType,
     #[serde(default)]
@@ -1885,6 +1894,7 @@ impl Default for ExtrudeFeature {
             sketches: Vec::new(),
             faces: Vec::new(),
             curves: Vec::new(),
+            profile_curves: Vec::new(),
             body: BodyType::Solid,
             thin: ThinWall::default(),
             op: BooleanOp::New,
@@ -1912,9 +1922,13 @@ impl ExtrudeFeature {
     /// The sketches it extrudes regions of (or whole).
     pub fn sketches(&self) -> Vec<FeatureId> {
         let mut v: Vec<FeatureId> = self.regions.iter().map(|r| r.sketch).collect();
-        for s in &self.sketches {
-            if !v.contains(s) {
-                v.push(*s);
+        for s in self.sketches.iter().copied().chain(
+            self.profile_curves
+                .iter()
+                .filter_map(crate::advanced::PathRef::sketch),
+        ) {
+            if !v.contains(&s) {
+                v.push(s);
             }
         }
         v.dedup();
@@ -1923,7 +1937,10 @@ impl ExtrudeFeature {
 
     /// True when nothing is selected to extrude.
     pub fn is_empty(&self) -> bool {
-        self.regions.is_empty() && self.sketches.is_empty() && self.faces.is_empty()
+        self.regions.is_empty()
+            && self.sketches.is_empty()
+            && self.faces.is_empty()
+            && self.profile_curves.is_empty()
     }
 
     /// The first end as an [`EndCondition`].
@@ -1941,6 +1958,18 @@ impl ExtrudeFeature {
     pub fn problem(&self) -> Option<&'static str> {
         if self.is_empty() {
             return Some("Select sketch regions to extrude");
+        }
+        if !self.profile_curves.is_empty() {
+            if self.body != BodyType::Surface {
+                return Some("Curves in space extrude into a surface");
+            }
+            if self.direction.is_none() {
+                return Some("Select a direction to extrude the curves along");
+            }
+            let blind = |e: EndType| e == EndType::Blind;
+            if !blind(self.end) || self.second.as_ref().is_some_and(|s| !blind(s.end)) {
+                return Some("Curves in space extrude a blind depth");
+            }
         }
         let check = |e: EndType, depth: f64, up_to: &Option<UpTo>| -> Option<&'static str> {
             match e {

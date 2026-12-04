@@ -398,11 +398,11 @@ pub enum ActiveKind {
     Drawing,
     /// A PCB Studio tab (P3H.3): the active board in 3D (`cadrs_app_eda`'s `pcb::view`), no planes.
     PcbStudio,
-    /// A Render Studio tab (P3F.6): the path-traced view of `crate::render_ui` replaces it.
+    /// A Render Studio tab (P3F.6): the path-traced view of `cadrs_app_render` replaces it.
     Render,
     /// A CAM Studio tab: its components' parts, stock and toolpaths (`cadrs_app_cam`), no planes.
     CamStudio,
-    /// A Variable Studio tab: its table (`crate::variable_studio_ui`) replaces the 3D view.
+    /// A Variable Studio tab: its table (`cadrs_app_variable_studio`) replaces the 3D view.
     VariableStudio,
 }
 
@@ -823,7 +823,15 @@ pub struct ViewportDrag {
     /// The last click in the view: when (s), where, and what it picked (a second click on the
     /// same thing soon after is a double-click).
     last_click: Option<(f32, Vec2, Pick)>,
+    /// What fingers rotating the view turn about (a touchpad's swipe, a finger on a touch
+    /// screen), as [`Self::orbit_pivot`] is a drag's: found when they start, and kept until
+    /// they have been still for [`SWIPE_ENDS`]; with it, when they last rotated (s).
+    swipe_pivot: Option<(f32, Option<Vec3>)>,
 }
+
+/// Fingers rotating the view that pause this long (s) have stopped: the next rotation turns
+/// about what is under the pointer then.
+const SWIPE_ENDS: f32 = 0.3;
 
 impl ViewportDrag {
     /// The last known mouse position (logical px).
@@ -943,6 +951,8 @@ fn spawn_main_camera(mut commands: Commands, surface: Res<RenderSurface>) {
     commands.spawn((
         Name::new("main-camera"),
         MainCamera,
+        // The parts a big scene draws in batches are drawn in this view.
+        crate::part_batches::render::DrawsPartBatches::default(),
         Camera3d::default(),
         surface.target.clone(),
         // The `ClearColor` resource: the scheme's viewport background (`cadrs_ui::color_scheme`).
@@ -1225,15 +1235,7 @@ fn built_points(
     } else if cache.rebuilding || cache.settled().map(|(id, ..)| id) != Some(element) {
         return None;
     }
-    let pts: Vec<Vec3> = cache
-        .shown()
-        .flat_map(|p| {
-            p.solid
-                .positions
-                .iter()
-                .map(|q| Vec3::new(q[0] as f32, q[1] as f32, q[2] as f32))
-        })
-        .collect();
+    let pts: Vec<Vec3> = cache.shown_points();
     Some(if pts.is_empty() && kind == ActiveKind::Assembly {
         vec![Vec3::ZERO]
     } else {
@@ -1382,11 +1384,16 @@ fn viewport_pointer(
         Res<crate::spacemouse::LegacyWheelGuard>,
         Option<Res<crate::walk::Walking>>,
     ),
+    (scrolls, mut gestures): (
+        cadrs_ui::gesture::Scrolls,
+        MessageReader<cadrs_ui::gesture::ViewGesture>,
+    ),
     mut commands: Commands,
 ) {
     if kind.is_flat() || eda2d.flat() {
         // The sheet has its own navigation (`crate::drawing`); a render has none.
         inputs.clear();
+        gestures.clear();
         return;
     }
     let over = pointer_over_viewport(&hover, &q_area);
@@ -1402,6 +1409,8 @@ fn viewport_pointer(
     let modeling = sketch.is_none() && extrude.is_none();
     let mods = crate::preferences_ui::modifiers(&keys);
     let mouse = prefs.mouse();
+    // What fingers ask of the view: where (from the view's centre), a pan, a rotation, a zoom.
+    let mut fingers: Vec<(Vec2, Vec2, Vec2, f32)> = Vec::new();
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
             continue;
@@ -1636,16 +1645,33 @@ fn viewport_pointer(
                     }
                 }
             }
-            PointerAction::Scroll { unit, y, .. } => {
+            PointerAction::Scroll { unit, x, y, .. } => {
                 if over && !space_mouse_wheel.suppress_legacy_wheel() {
-                    let lines = crate::preferences_ui::wheel_zoom_lines(Some(&prefs), unit, y);
+                    use cadrs_ui::gesture::ScrollIntent;
+                    let cursor = rect.offset(pos);
+                    // A wheel zooms; two fingers on a touchpad rotate, pan or pinch the view
+                    // (`cadrs_ui::gesture`, issue #230).
+                    let lines = match scrolls.intent(unit, x, y) {
+                        ScrollIntent::Wheel(lines) => lines,
+                        ScrollIntent::Zoom(zoom) => {
+                            fingers.push((cursor, Vec2::ZERO, Vec2::ZERO, zoom));
+                            continue;
+                        }
+                        ScrollIntent::Pan(by) => {
+                            fingers.push((cursor, by, Vec2::ZERO, 1.0));
+                            continue;
+                        }
+                        ScrollIntent::Rotate(by) => {
+                            fingers.push((cursor, Vec2::ZERO, by, 1.0));
+                            continue;
+                        }
+                    };
                     view.animation = None;
                     // Walking, the wheel changes the lens (issue #97).
                     if walking.as_deref().is_some_and(|w| w.on) {
                         view.view = crate::walk::lens_wheel(&view.view, lines, rect.0.size());
                         continue;
                     }
-                    let cursor = rect.offset(pos);
                     // P3E.3a: in perspective, zoom about the part under the cursor.
                     if view.view.perspective
                         && let Some(p) = part_point(&parts, &view.view, cursor)
@@ -1657,6 +1683,57 @@ fn viewport_pointer(
             }
             PointerAction::Cancel => {
                 *drag = ViewportDrag::default();
+            }
+        }
+    }
+    // Fingers moving the view: a touchpad's (the scrolls above), and a touch screen's.
+    for g in gestures.read() {
+        if over {
+            fingers.push((rect.offset(g.at), g.pan, g.rotate, g.zoom));
+        }
+    }
+    // (Walking, the view is looked round with the mouse and moved with the keys.)
+    if fingers.is_empty() || walking.as_deref().is_some_and(|w| w.on) {
+        return;
+    }
+    let now = time.elapsed_secs();
+    for (at, pan, rotate, zoom) in fingers {
+        view.animation = None;
+        if pan != Vec2::ZERO {
+            view.view.pan(pan);
+        }
+        if zoom != 1.0 {
+            // (As the wheel: in perspective, about the part under the fingers.)
+            if view.view.perspective
+                && let Some(p) = part_point(&parts, &view.view, at)
+            {
+                view.view = view.view.refocused(p);
+            }
+            view.view.zoom_at(zoom, at);
+        }
+        if rotate != Vec2::ZERO {
+            // What it turns about, as a rotate drag: the view's pivot, or the part under where
+            // the fingers started.
+            let found = match drag.swipe_pivot {
+                Some((t, p)) if now - t <= SWIPE_ENDS => p,
+                _ => prefs
+                    .0
+                    .orbit_about_pointer
+                    .then(|| part_point(&parts, &view.view, at))
+                    .flatten(),
+            };
+            drag.swipe_pivot = Some((now, found));
+            let keep_up = view.keep_up;
+            let turn = |v: &mut crate::camera::ViewState| {
+                if keep_up {
+                    v.orbit_turntable(rotate)
+                } else {
+                    v.orbit(rotate)
+                }
+            };
+            match view.pivot.or(found) {
+                Some(p) => view.view.orbit_about(p, turn),
+                None => turn(&mut view.view),
             }
         }
     }
@@ -2069,15 +2146,7 @@ fn view_shortcuts(
                 // before the pick); else the shown occurrences, as before (Final part 4: the
                 // drawn parts include hidden ones, so the fit shrank).
                 if *kind == ActiveKind::Assembly && !asm_parts.preview.is_empty() {
-                    let drawn: Vec<Vec3> = cache
-                        .shown()
-                        .flat_map(|p| {
-                            p.solid
-                                .positions
-                                .iter()
-                                .map(|q| Vec3::new(q[0] as f32, q[1] as f32, q[2] as f32))
-                        })
-                        .collect();
+                    let drawn: Vec<Vec3> = cache.shown_points();
                     if !drawn.is_empty() {
                         pts = drawn;
                     }
@@ -2128,15 +2197,7 @@ fn fit_points(world: &World) -> Vec<Vec3> {
     if kind == ActiveKind::Assembly {
         // The instances as drawn: a mate dialog's or a drag's placements included.
         let cache = world.resource::<crate::parts::PartCache>();
-        let drawn: Vec<Vec3> = cache
-            .shown()
-            .flat_map(|p| {
-                p.solid
-                    .positions
-                    .iter()
-                    .map(|q| Vec3::new(q[0] as f32, q[1] as f32, q[2] as f32))
-            })
-            .collect();
+        let drawn: Vec<Vec3> = cache.shown_points();
         if !drawn.is_empty() {
             pts = drawn;
         }
@@ -2466,16 +2527,15 @@ pub fn scene_points(
     }
     let active = doc.and_then(|d| d.active);
     let to_vec3 = |p: &cadrs_core::Part| -> Vec<Vec3> {
+        let mut out = Vec::new();
         p.solid
-            .positions
-            .iter()
-            .map(|q| Vec3::new(q[0] as f32, q[1] as f32, q[2] as f32))
-            .collect()
+            .for_each_point(|q| out.push(Vec3::new(q[0] as f32, q[1] as f32, q[2] as f32)));
+        out
     };
     if kind == ActiveKind::Assembly {
         // The shown instances, so they fill the view; the origin only when there are none.
         match cache.filter(|c| c.assembly.is_some() && c.assembly == active && !c.rebuilding) {
-            Some(c) => pts.extend(c.shown().flat_map(to_vec3)),
+            Some(c) => pts.extend(c.shown_points()),
             None => {
                 if let Some(d) = doc {
                     pts.extend(crate::assembly::shown_points(d));

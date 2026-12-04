@@ -153,7 +153,14 @@ pub fn import_document(raw: &RawDocument, user: &str, options: &Options) -> Impo
                     er.imported = true;
                 }
             }
-            "BILLOFMATERIALS" | "VARIABLESTUDIO" => {
+            "VARIABLESTUDIO" => match variable_studio(&mut s, id, &raw.id, el, &elements) {
+                Ok(notes) => {
+                    er.imported = true;
+                    er.notes.extend(notes);
+                }
+                Err(e) => er.notes.push(format!("cannot add the tab: {e}")),
+            },
+            "BILLOFMATERIALS" => {
                 reports.push(None);
                 continue;
             }
@@ -312,7 +319,7 @@ fn same_doc_sources(el: &RawElement) -> Vec<String> {
         .iter()
         .filter(|f| f["featureType"].as_str() == Some("importDerived"))
         .filter_map(|f| {
-            let ns = crate::sketch::param(f, "partStudio")?["namespace"].as_str()?;
+            let ns = crate::features::derived_namespace(f)?;
             match crate::features::namespace_ref(ns) {
                 (None, Some(e)) => Some(e),
                 _ => None,
@@ -332,7 +339,7 @@ fn derive_order(
             .iter()
             .filter(|f| f["featureType"].as_str() == Some("importDerived"))
             .filter_map(|f| {
-                let ns = crate::sketch::param(f, "partStudio")?["namespace"].as_str()?;
+                let ns = crate::features::derived_namespace(f)?;
                 match crate::features::namespace_ref(ns) {
                     (None, Some(e)) => Some(e),
                     _ => None,
@@ -406,6 +413,108 @@ fn timestamp(s: Option<&str>) -> Option<i64> {
 pub struct Var {
     kind: String,
     expr: String,
+}
+
+/// An Onshape Variable Studio, as a cadrs Variable Studio tab: the Part Studios name its
+/// variables, and follow them. Rows it has from another Variable Studio (Insert Variable
+/// Studio) come as rows of its own, unless a studio of the document defines them.
+fn variable_studio(
+    s: &mut DocStudio,
+    id: ElementId,
+    doc_id: &str,
+    el: &RawElement,
+    elements: &[RawElement],
+) -> Result<Vec<String>, CommandError> {
+    use cadrs_core::variable_studio::{SetVariableStudio, StudioVariable, VariableStudio};
+    s.run(&AddElement {
+        id,
+        kind: NewElementKind::VariableStudio,
+        name: Some(el.name.clone()),
+        after: None,
+    })?;
+    let sets = |el: &RawElement| -> Vec<Value> {
+        read_json(&el.dir.join("variables.json"))
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    };
+    // The names the document's studios define themselves.
+    let own: Vec<String> = elements
+        .iter()
+        .filter(|e| e.kind == "VARIABLESTUDIO")
+        .flat_map(&sets)
+        .filter(|set| set["variableStudioReference"].is_null())
+        .flat_map(|set| set["variables"].as_array().cloned().unwrap_or_default())
+        .filter_map(|v| v["name"].as_str().map(String::from))
+        .collect();
+    let mut notes = Vec::new();
+    let mut vars: HashMap<String, Var> = HashMap::new();
+    let mut env: Vec<(String, VarValue)> = Vec::new();
+    let mut rows = Vec::new();
+    for set in sets(el) {
+        let inserted = !set["variableStudioReference"].is_null();
+        for var in set["variables"].as_array().into_iter().flatten() {
+            let (Some(name), Some(expr)) = (var["name"].as_str(), var["expression"].as_str())
+            else {
+                continue;
+            };
+            let kind = var["type"].as_str().unwrap_or("ANY");
+            vars.insert(
+                name.to_string(),
+                Var {
+                    kind: kind.to_string(),
+                    expr: expr.to_string(),
+                },
+            );
+            if inserted && own.iter().any(|n| n == name) {
+                continue;
+            }
+            let table: HashMap<String, String> = vars
+                .iter()
+                .map(|(k, v)| (k.clone(), v.expr.clone()))
+                .collect();
+            let (var_type, q) = match kind {
+                "LENGTH" => (VariableType::Length, Quantity::Length),
+                "ANGLE" => (VariableType::Angle, Quantity::Angle),
+                "NUMBER" => (VariableType::Number, Quantity::Count),
+                _ => (
+                    VariableType::Any,
+                    match crate::expr::eval(expr, &table) {
+                        Ok(x) if x.angle => Quantity::Angle,
+                        Ok(x) if x.len == 1 => Quantity::Length,
+                        _ => Quantity::Count,
+                    },
+                ),
+            };
+            let Some(value) = eval_expr(expr, q, &vars) else {
+                notes.push(format!("#{name}: cannot evaluate {expr:?}"));
+                continue;
+            };
+            let x = VariableFeature {
+                name: name.to_string(),
+                var_type,
+                expr: keep_expr(expr, q, value, &env),
+                value,
+                kind: VariableKind::of(q),
+                description: var["description"].as_str().unwrap_or_default().to_string(),
+            };
+            if let Some(problem) = x.problem() {
+                notes.push(format!("#{name}: {problem}"));
+                continue;
+            }
+            env.push((name.to_string(), VarValue { value, quantity: q }));
+            rows.push(StudioVariable {
+                id: uuid::Uuid::from_u128(stable_u128(&[doc_id, &el.id, name])),
+                var: x,
+            });
+        }
+    }
+    let studio = VariableStudio {
+        variables: rows,
+        ..Default::default()
+    };
+    let set = SetVariableStudio::new(s.document(), id, studio, "Variable Studio");
+    s.run(&set)?;
+    Ok(notes)
 }
 
 /// The document's Variable Studio variables.
@@ -726,12 +835,22 @@ impl<'a> PartStudio<'a> {
             .s
             .doc
             .element(self.el)
-            .map(|e| e.features()[..e.rollback_index()].to_vec())
+            .map(|e| {
+                // (With the Variable Studios' variables it names, as the app builds it.)
+                let mut feats = e.studio_features();
+                feats.extend_from_slice(&e.features()[..e.rollback_index()]);
+                feats
+            })
             .unwrap_or_default();
         let fresh = matches!(&self.built, Some((f, _)) if *f == feats);
         if !fresh {
             // Debugging a rebuild that hangs: the features about to be built, as RON.
+            // (`CADRS_ONSHAPE_DUMP_ELEMENT=<element id>`: that Part Studio's only; else the
+            // last one rebuilt is what the file ends up holding.)
             if let Some(path) = std::env::var_os("CADRS_ONSHAPE_DUMP")
+                && std::env::var("CADRS_ONSHAPE_DUMP_ELEMENT").map_or(true, |e| {
+                    self.raw.dir.file_name().and_then(|n| n.to_str()) == Some(e.as_str())
+                })
                 && let Ok(text) = ron::ser::to_string(&feats)
             {
                 std::fs::write(path, text).ok();
@@ -888,7 +1007,59 @@ impl<'a> PartStudio<'a> {
         q: &crate::query::Value,
         notes: &mut Vec<String>,
     ) -> Option<FaceOrRegion> {
-        let (_, sid, _, feature, curves) = self.region_curves(q)?;
+        self.face_region_or_hole(q, notes, Hole::No)
+    }
+
+    /// The region inside a hole of the face a sketch is on, where a region query names model
+    /// edges only and one hole of the face is the only loop with an edge for each of them
+    /// (Onshape's region there has the hole's outline for its own; cadrs's sketch gets it
+    /// drawn). To try before [`Self::region_of`], which finds the face's own region by the
+    /// same edges.
+    ///
+    /// With `most`, the hole with the most of the named edges, where the others are on the
+    /// face's other holes (Onshape names edges next to a region besides its own): for a query
+    /// whose region by [`Self::region_of`] can't be Onshape's, see [`Self::outline_unnamed`].
+    pub(crate) fn hole_region(
+        &mut self,
+        q: &crate::query::Value,
+        notes: &mut Vec<String>,
+        most: bool,
+    ) -> Option<cadrs_core::document::RegionRef> {
+        let hole = if most { Hole::Most } else { Hole::Only };
+        match self.face_region_or_hole(q, notes, hole)? {
+            FaceOrRegion::Region(r) => Some(r),
+            FaceOrRegion::Face(_) => None,
+        }
+    }
+
+    /// Whether a region cadrs found for a query can't be Onshape's: the query names none of the
+    /// curves of its outline (Onshape names edges around a region, its own among them), or
+    /// leaves out a drawn one.
+    pub(crate) fn outline_unnamed(
+        &mut self,
+        q: &crate::query::Value,
+        regions: &[cadrs_core::document::RegionRef],
+    ) -> bool {
+        let Some((_, _, _, _, curves)) = self.region_curves(q) else {
+            return false;
+        };
+        regions.iter().any(|r| {
+            !r.curves.iter().any(|c| curves.contains(c))
+                || r.curves
+                    .iter()
+                    .any(|c| !cadrs_sketch::is_synthetic(*c) && !curves.contains(c))
+        })
+    }
+
+    /// [`Self::face_region`]; with a `hole` to look for, [`Self::hole_region`].
+    fn face_region_or_hole(
+        &mut self,
+        q: &crate::query::Value,
+        notes: &mut Vec<String>,
+        hole: Hole,
+    ) -> Option<FaceOrRegion> {
+        let only_hole = hole != Hole::No;
+        let (sk, sid, _, feature, curves) = self.region_curves(q)?;
         let g = &feature.geometry;
         // Drawn curves named too: only when the named face edges can say which face (cadrs found
         // no region with those curves, so they don't bound it; Onshape names neighbours too).
@@ -907,6 +1078,77 @@ impl<'a> PartStudio<'a> {
             .iter()
             .filter(|im| curves.contains(&im.id))
             .collect();
+        // The model edges the query names, in the sketch's plane (their middles): where none
+        // of them is imprinted on the sketch (cadrs imprints the edges of the face the sketch
+        // is on, Onshape those of every face in its plane), they say which face.
+        let named: Vec<cadrs_sketch::Vec2> = if wanted.is_empty() {
+            let mut edges = Vec::new();
+            model_edges(q, &sk, &mut edges);
+            let model = self.model(&parts);
+            edges
+                .into_iter()
+                .flat_map(|e| model.eval(e))
+                .filter_map(|ent| {
+                    let crate::eval::Ent::Edge(pi, ei) = ent else {
+                        return None;
+                    };
+                    let pts = &parts[pi].solid.edges[ei].points;
+                    let on = |p: &[f64; 3]| {
+                        let d = [
+                            p[0] - frame.origin[0],
+                            p[1] - frame.origin[1],
+                            p[2] - frame.origin[2],
+                        ];
+                        (dot(d, n).abs() < 1e-3)
+                            .then(|| cadrs_sketch::Vec2::new(dot(d, frame.u), dot(d, frame.v)))
+                    };
+                    if !pts.iter().all(|p| on(p).is_some()) {
+                        return None;
+                    }
+                    on(&pts[pts.len() / 2])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Each model edge the query names, as the middles of the edges it may be (a query
+        // cadrs can't narrow to one edge gives several).
+        let groups: Vec<Vec<cadrs_sketch::Vec2>> = if only_hole {
+            if curves.iter().any(|c| g.curves.get(*c).is_some()) {
+                return None;
+            }
+            let mut edges = Vec::new();
+            model_edges(q, &sk, &mut edges);
+            let model = self.model(&parts);
+            edges
+                .into_iter()
+                .map(|e| {
+                    model
+                        .eval(e)
+                        .into_iter()
+                        .filter_map(|ent| {
+                            let crate::eval::Ent::Edge(pi, ei) = ent else {
+                                return None;
+                            };
+                            let pts = &parts[pi].solid.edges[ei].points;
+                            let p = pts.get(pts.len() / 2)?;
+                            let d = [
+                                p[0] - frame.origin[0],
+                                p[1] - frame.origin[1],
+                                p[2] - frame.origin[2],
+                            ];
+                            (dot(d, n).abs() < 1e-3)
+                                .then(|| cadrs_sketch::Vec2::new(dot(d, frame.u), dot(d, frame.v)))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if only_hole && (groups.is_empty() || groups.iter().any(|g| g.is_empty())) {
+            return None;
+        }
         let mut best: Option<(usize, usize, usize)> = None;
         for (pi, part) in parts.iter().enumerate() {
             for (fi, face) in part.solid.faces.iter().enumerate() {
@@ -920,7 +1162,7 @@ impl<'a> PartStudio<'a> {
                 if dot(fnrm, n) < 1.0 - 1e-6 || dot(d, n).abs() > 1e-3 {
                     continue;
                 }
-                let score = if wanted.is_empty() {
+                let score = if wanted.is_empty() && named.is_empty() {
                     usize::from(matches!(plane, PlaneRef::Face(fp) if fp.face == face.name))
                 } else {
                     let loops: Vec<Vec<cadrs_sketch::Vec2>> = face
@@ -943,6 +1185,7 @@ impl<'a> PartStudio<'a> {
                         .iter()
                         .filter(|im| on_loops(&loops, imprint_point(&im.shape)))
                         .count()
+                        + named.iter().filter(|p| on_loops(&loops, **p)).count()
                 };
                 if score > 0 && best.is_none_or(|(s, _, _)| score > s) {
                     best = Some((score, pi, fi));
@@ -972,12 +1215,48 @@ impl<'a> PartStudio<'a> {
                 .abs()
                 .total_cmp(&polygon_area(&loops[*b]).abs())
         });
-        let hole = (0..loops.len()).filter(|i| Some(*i) != outer).find(|i| {
-            !wanted.is_empty()
-                && wanted
-                    .iter()
-                    .all(|im| on_loops(std::slice::from_ref(&loops[*i]), imprint_point(&im.shape)))
-        });
+        let hole = if only_hole {
+            // How many of the named edges each loop has one for.
+            let has: Vec<usize> = (0..loops.len())
+                .map(|i| {
+                    groups
+                        .iter()
+                        .filter(|g| {
+                            g.iter()
+                                .any(|p| on_loops(std::slice::from_ref(&loops[i]), *p))
+                        })
+                        .count()
+                })
+                .collect();
+            let found = match hole {
+                // The one loop with an edge for every named one.
+                Hole::Only => {
+                    let mut all = (0..loops.len()).filter(|i| has[*i] == groups.len());
+                    all.next().filter(|_| all.next().is_none())
+                }
+                // The loop with the most, the outline with none and no named edge elsewhere.
+                _ => {
+                    let most = (0..loops.len()).max_by_key(|i| has[*i]);
+                    most.filter(|m| {
+                        has[*m] >= 2
+                            && has.iter().filter(|h| **h == has[*m]).count() == 1
+                            && outer.is_none_or(|o| has[o] == 0)
+                            && groups.iter().all(|g| on_loops(&loops, g[0]))
+                    })
+                }
+            };
+            match found {
+                Some(i) if Some(i) != outer => Some(i),
+                _ => return None,
+            }
+        } else {
+            (0..loops.len()).filter(|i| Some(*i) != outer).find(|i| {
+                !wanted.is_empty()
+                    && wanted.iter().all(|im| {
+                        on_loops(std::slice::from_ref(&loops[*i]), imprint_point(&im.shape))
+                    })
+            })
+        };
         if let Some(h) = hole {
             let outline: Vec<cadrs_sketch::ImprintShape> = g
                 .imprint
@@ -1036,11 +1315,15 @@ impl<'a> PartStudio<'a> {
         // disambiguation, which name neighbours).
         let mut direct: std::collections::BTreeSet<cadrs_sketch::CurveId> =
             std::collections::BTreeSet::new();
+        // The same, in the query's order.
+        let mut order: Vec<cadrs_sketch::CurveId> = Vec::new();
         // Which piece of a named line bounds the region: (the line, the curve crossing it at
         // the piece's end, -1 for the piece's start or +1 for its end).
         let mut ends: Vec<(cadrs_sketch::CurveId, cadrs_sketch::CurveId, f64)> = Vec::new();
         // How many edges the query lists around the region (its boundary's size in Onshape).
         let mut entries = 0;
+        // How many of those edges are on each sketch curve.
+        let mut times: HashMap<cadrs_sketch::CurveId, usize> = HashMap::new();
         for d in q
             .get("disambiguationData")
             .map(Q::items)
@@ -1062,6 +1345,8 @@ impl<'a> PartStudio<'a> {
                     continue;
                 };
                 direct.insert(c);
+                order.push(c);
+                *times.entry(c).or_insert(0) += 1;
                 // The boundary edge's own disambiguation: the vertex at one of its ends, as
                 // the crossing of its curve with another (a line a circle cuts in pieces: the
                 // piece that starts, -1, or ends, +1, at that crossing).
@@ -1110,16 +1395,64 @@ impl<'a> PartStudio<'a> {
                 eprintln!("SIDES left {l} right {rt} of {}", sides.len());
             }
         }
+        // (Which rule answered, for `CADRS_ONSHAPE_DEBUG_REGIONS`.)
+        let by = |rule: &str| {
+            if std::env::var_os("CADRS_ONSHAPE_DEBUG_REGIONS").is_some() {
+                eprintln!(
+                    "REGION by {rule} ({entries} edges, {} sketch curves)",
+                    direct.len()
+                );
+            }
+        };
+        // A curve named several times: the region it bounds along that many stretches.
+        if let Some(r) = refs::region_by_piece_counts(sid, g, &curves, &times) {
+            by("piece counts");
+            return Some(vec![r]);
+        }
+        // Only model edges around it (none of the sketch's own curves): the region those
+        // edges' imprint bounds by itself.
+        if entries > 0
+            && direct.is_empty()
+            && let Some(r) = refs::region_of_imprint_alone(sid, g, &curves)
+        {
+            by("imprint alone");
+            return Some(vec![r]);
+        }
         if !ends.is_empty()
             && let Some(r) = refs::region_by_piece_ends(sid, g, &sides, &ends)
         {
+            by("piece ends");
             return Some(vec![r]);
         }
         // A region Onshape bounds by sketch curves alone that cadrs cuts in pieces with a face's
         // imprinted edges: all the pieces.
-        let pieces = refs::pieces_bounded_by(sid, g, &direct);
+        let pieces = refs::pieces_bounded_by(sid, g, &direct, entries);
         if pieces.len() > 1 {
+            by("pieces bounded by");
             return Some(pieces);
+        }
+        // Every edge named is a sketch curve, and together they close a region the sketch's
+        // other curves now cut in pieces: all of them.
+        // (With the face's edges it names, imprinted.)
+        let imprinted: std::collections::BTreeSet<cadrs_sketch::CurveId> = curves
+            .iter()
+            .copied()
+            .filter(|c| cadrs_sketch::is_synthetic(*c))
+            .collect();
+        if entries == direct.len() + imprinted.len() {
+            let pieces = refs::pieces_of_split_region(sid, g, &direct, &imprinted, &order);
+            if !pieces.is_empty() {
+                by("pieces of a split region");
+                return Some(pieces);
+            }
+        }
+        // Named curves that close no region now and bound several pieces alike: all of them.
+        if entries == direct.len() {
+            let pieces = refs::pieces_with_most_named(sid, g, &direct, &sides);
+            if !pieces.is_empty() {
+                by("pieces with the most named");
+                return Some(pieces);
+            }
         }
         let r = refs::region_with_sides(sid, g, &curves, &direct, &sides, entries);
         if std::env::var_os("CADRS_ONSHAPE_DEBUG_REGIONS").is_some() {
@@ -1279,6 +1612,7 @@ impl<'a> PartStudio<'a> {
                 "thicken" => self.thicken(f, &fid, &mut fr),
                 "enclose" => self.enclose(f, &fid, &mut fr),
                 "helix" => self.helix(f, &fid, &mut fr),
+                "rib" => self.rib(f, &fid, &mut fr),
                 "projectCurves" => self.project_curves(f, &fid, &mut fr),
                 "deleteFace" => self.delete_face(f, &fid, &mut fr),
                 "faceBlend" => self.face_blend(f, &fid, &mut fr),
@@ -1298,6 +1632,21 @@ impl<'a> PartStudio<'a> {
                     Ok(())
                 }
             };
+            // Debugging: the parts after each feature that makes or changes any.
+            if std::env::var_os("CADRS_ONSHAPE_DEBUG_AFTER").is_some()
+                && !matches!(kind.as_str(), "newSketch" | "assignVariable")
+            {
+                eprintln!("AFTER {name_}", name_ = f["name"]);
+                for p in self.parts() {
+                    eprintln!(
+                        "   part {:?} {:?} {:.1} {:?}",
+                        p.kind,
+                        p.id.index,
+                        p.mass.as_ref().map_or(0.0, |m| m.volume),
+                        p.solid.bounds()
+                    );
+                }
+            }
             if let Err(e) = result {
                 fr.outcome = Outcome::Skipped;
                 fr.notes.push(e.to_string());
@@ -1371,6 +1720,13 @@ impl<'a> PartStudio<'a> {
                 features: self.features.clone(),
                 sketches: self.sketches.clone(),
                 parts,
+                derived: self.derived.clone(),
+                studio: self
+                    .s
+                    .doc
+                    .element(self.el)
+                    .map(|e| e.features().to_vec())
+                    .unwrap_or_default(),
             },
         );
     }
@@ -1544,7 +1900,52 @@ impl<'a> PartStudio<'a> {
                             .and_then(|x| x.plane)
                         && plane_matches(&pl, n, o)
                     {
-                        by_query = Some(pl);
+                        // That sketch's face may since be cut in pieces (a ring two tabs cut
+                        // in halves) and name one of them: the piece this sketch's geometry
+                        // is on, whose edges bound its regions.
+                        let pts = sketch::world_points(&solved);
+                        let mut on: Option<(usize, PlaneRef)> = None;
+                        let mut named = 0;
+                        for part in &parts {
+                            for fi in 0..part.solid.faces.len() {
+                                let Some(face) = plane_on(&feats, part, fi) else {
+                                    continue;
+                                };
+                                // (A piece of that face: made by the same feature the same
+                                // way, apart from the cut.)
+                                let piece = matches!(
+                                    (&face, &pl),
+                                    (PlaneRef::Face(a), PlaneRef::Face(b))
+                                        if a.face.op == b.face.op && a.face.origin == b.face.origin
+                                );
+                                if !piece || !plane_matches(&face, n, o) {
+                                    continue;
+                                }
+                                let score = points_on_face(part, fi, &pts);
+                                if matches!((&face, &pl), (PlaneRef::Face(a), PlaneRef::Face(b)) if a.face == b.face)
+                                {
+                                    named = named.max(score);
+                                }
+                                if on.as_ref().is_none_or(|(s, _)| score > *s) {
+                                    on = Some((score, face));
+                                }
+                            }
+                        }
+                        if std::env::var_os("CADRS_ONSHAPE_DEBUG").is_some()
+                            && let Some((score, PlaneRef::Face(face))) = &on
+                            && *score > named
+                        {
+                            eprintln!(
+                                "PLANE {}: on piece {:?} ({score} of {} points; {named} on the piece named)",
+                                f["name"],
+                                face.face,
+                                pts.len()
+                            );
+                        }
+                        by_query = Some(match on {
+                            Some((score, face)) if score > named => face,
+                            _ => pl,
+                        });
                         break;
                     }
                     let model = self.model(&parts);
@@ -1556,6 +1957,25 @@ impl<'a> PartStudio<'a> {
                             continue;
                         };
                         if let Some(pl) = plane_on(&feats, &parts[pi], fi) {
+                            // A surface has two sides: Onshape's sketch may be on the one
+                            // cadrs calls its back.
+                            let pl = match pl {
+                                PlaneRef::Face(face)
+                                    if parts[pi].kind == cadrs_core::parts::PartKind::Surface
+                                        && !plane_matches(&pl, n, o) =>
+                                {
+                                    let behind = PlaneRef::Face(
+                                        cadrs_sketch::FacePlane { back: true, ..face }
+                                            .with_frame(face.frame()),
+                                    );
+                                    if plane_matches(&behind, n, o) {
+                                        behind
+                                    } else {
+                                        pl
+                                    }
+                                }
+                                pl => pl,
+                            };
                             if plane_matches(&pl, n, o) {
                                 let score = points_on_face(&parts[pi], fi, &pts);
                                 if best.as_ref().is_none_or(|(s, _)| score > *s) {
@@ -1627,12 +2047,55 @@ impl<'a> PartStudio<'a> {
                                 .is_some()
                             );
                         }
+                        // What the model has in the plane Onshape drew on.
+                        for p in &parts {
+                            for face in &p.solid.faces {
+                                let Some(pl) = face.plane else { continue };
+                                let m = cross(pl.u, pl.v);
+                                let off = dot(
+                                    [
+                                        o[0] - pl.origin[0],
+                                        o[1] - pl.origin[1],
+                                        o[2] - pl.origin[2],
+                                    ],
+                                    m,
+                                );
+                                if dot(m, n).abs() > 0.999 && off.abs() < 1e-3 {
+                                    eprintln!(
+                                        "      in the plane: normal {m:?} {:?}",
+                                        std::iter::once(face.name)
+                                            .chain(
+                                                p.solid
+                                                    .face_aliases
+                                                    .iter()
+                                                    .filter(|a| a.face == face.name)
+                                                    .map(|a| a.name)
+                                            )
+                                            .map(|x| (x.op.to_string()[..4].to_string(), x.origin))
+                                            .collect::<Vec<_>>()
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
                 // Made in context: the face of the assembly context it lies on.
                 let in_context = is_in_context(f);
+                // The features the plane's query names: among faces the sketch lies on equally
+                // (it has nothing drawn yet), one of theirs.
+                let mut ops = std::collections::BTreeSet::new();
+                for p in refs::picks(param(f, "sketchPlane")) {
+                    if let Pick::Query(q) = p {
+                        refs::operations(&q, &mut ops);
+                    }
+                }
+                let named: std::collections::HashSet<uuid::Uuid> = ops
+                    .iter()
+                    .filter_map(|o| self.features.get(o.as_str()))
+                    .map(|f| f.0)
+                    .collect();
                 by_query
-                    .or_else(|| self.face_plane(&solved, in_context))
+                    .or_else(|| self.face_plane(&solved, in_context, &named))
                     .or(near)
                     .ok_or_else(|| {
                         CommandError::Invalid(if let Some(why) = plane_problem {
@@ -1706,7 +2169,12 @@ impl<'a> PartStudio<'a> {
 
     /// A planar face of the model the sketch lies on (same plane, facing the same way); with
     /// `in_context`, of the assembly context's parts too.
-    fn face_plane(&mut self, solved: &sketch::Solved, in_context: bool) -> Option<PlaneRef> {
+    fn face_plane(
+        &mut self,
+        solved: &sketch::Solved,
+        in_context: bool,
+        named: &std::collections::HashSet<uuid::Uuid>,
+    ) -> Option<PlaneRef> {
         let (n, o) = sketch::world_plane(solved)?;
         let mut parts = self.parts();
         if in_context {
@@ -1715,7 +2183,9 @@ impl<'a> PartStudio<'a> {
         let feats = self.s.doc.element(self.el)?.features().to_vec();
         // Of the faces on that plane, the one the sketch's geometry is on.
         let pts = sketch::world_points(solved);
-        let mut best: Option<(usize, PlaneRef)> = None;
+        // (Scored by the points on the face, then by being of a feature the query names.)
+        let mut best: Option<((usize, bool), PlaneRef)> = None;
+        let mut behind: Option<((usize, bool), PlaneRef)> = None;
         for part in &parts {
             for (fi, f) in part.solid.faces.iter().enumerate() {
                 let Some(pl) = f.plane else { continue };
@@ -1725,18 +2195,45 @@ impl<'a> PartStudio<'a> {
                     o[1] - pl.origin[1],
                     o[2] - pl.origin[2],
                 ];
+                if dot(d, fnrm).abs() > 1e-4 {
+                    continue;
+                }
+                let of_named = std::iter::once(f.name)
+                    .chain(
+                        part.solid
+                            .face_aliases
+                            .iter()
+                            .filter(|a| a.face == f.name)
+                            .map(|a| a.name),
+                    )
+                    .any(|x| named.contains(&x.op));
                 if dot(fnrm, n) > 1.0 - 1e-6
-                    && dot(d, fnrm).abs() < 1e-4
                     && let Some(p) = plane_on(&feats, part, fi)
                 {
-                    let score = points_on_face(part, fi, &pts);
+                    let score = (points_on_face(part, fi, &pts), of_named);
                     if best.as_ref().is_none_or(|(s, _)| score > *s) {
                         best = Some((score, p));
                     }
                 }
+                // A surface's face seen from its other side, if no face looks the sketch's way.
+                if part.kind == cadrs_core::parts::PartKind::Surface
+                    && dot(fnrm, n) < -(1.0 - 1e-6)
+                    && let Some(PlaneRef::Face(face)) = plane_on(&feats, part, fi)
+                {
+                    let score = (points_on_face(part, fi, &pts), of_named);
+                    if behind.as_ref().is_none_or(|(s, _)| score > *s) {
+                        behind = Some((
+                            score,
+                            PlaneRef::Face(
+                                cadrs_sketch::FacePlane { back: true, ..face }
+                                    .with_frame(face.frame()),
+                            ),
+                        ));
+                    }
+                }
             }
         }
-        best.map(|(_, p)| p)
+        best.or(behind).map(|(_, p)| p)
     }
 
     /// The cadrs sketch whose curve an edge query names (a `SKETCH_ENTITY` edge of a sketch's
@@ -1801,7 +2298,10 @@ impl<'a> PartStudio<'a> {
                     thickness1_expr: format!("{t1} mm"),
                     thickness2: t2,
                     thickness2_expr: format!("{t2} mm"),
-                    flip_wall: flag("flipWall"),
+                    // Onshape's thickness 1 is on the other side of the curve from cadrs's
+                    // (innerdoor_honda92's wall lands on Onshape's only so): its flip is
+                    // cadrs's default.
+                    flip_wall: !flag("flipWall"),
                     mid_plane: false,
                 };
             } else {
@@ -1835,15 +2335,48 @@ impl<'a> PartStudio<'a> {
         let mut lost = 0;
         for p in &entities {
             match p {
-                Pick::WholeSketch(s) => match self.features.get(s) {
-                    Some(id) => x.sketches.push(*id),
+                Pick::WholeSketch(s, outer) => match self.features.get(s) {
+                    Some(id) => match self.outer_regions(*id, *outer) {
+                        Some(rs) => x.regions.extend(rs),
+                        None => x.sketches.push(*id),
+                    },
                     None => lost += 1,
                 },
                 Pick::Query(q) => {
-                    let rs = self.region_of(q);
+                    // The region inside a hole of the sketch's face, where the query can't
+                    // be the region cadrs finds by its edges.
+                    let mut rs = self.region_of(q);
+                    if std::env::var_os("CADRS_ONSHAPE_DEBUG_REGIONS").is_some() {
+                        eprintln!(
+                            "EXTRUDE REGION {}: {} region(s) {:?}, outline unnamed {}",
+                            f["name"],
+                            rs.len(),
+                            rs.iter()
+                                .map(|r| (
+                                    r.curves.len(),
+                                    (r.seed.x * 10.0).round() / 10.0,
+                                    (r.seed.y * 10.0).round() / 10.0
+                                ))
+                                .collect::<Vec<_>>(),
+                            !rs.is_empty() && self.outline_unnamed(q, &rs)
+                        );
+                    }
+                    if !rs.is_empty() && self.outline_unnamed(q, &rs) {
+                        let hole = match self.hole_region(q, &mut fr.notes, false) {
+                            Some(r) => Some(r),
+                            None => self.hole_region(q, &mut fr.notes, true),
+                        };
+                        if let Some(r) = hole {
+                            rs = vec![r];
+                        }
+                    }
                     if !rs.is_empty() {
                         for r in rs {
-                            if !x.regions.iter().any(|x| x.key() == r.key()) {
+                            if !x
+                                .regions
+                                .iter()
+                                .any(|x| x.key() == r.key() && x.seed == r.seed)
+                            {
                                 x.regions.push(r);
                             }
                         }
@@ -1859,7 +2392,11 @@ impl<'a> PartStudio<'a> {
                                 }
                             }
                             FaceOrRegion::Region(r) => {
-                                if !x.regions.iter().any(|x| x.key() == r.key()) {
+                                if !x
+                                    .regions
+                                    .iter()
+                                    .any(|x| x.key() == r.key() && x.seed == r.seed)
+                                {
                                     x.regions.push(r);
                                 }
                             }
@@ -1931,7 +2468,9 @@ impl<'a> PartStudio<'a> {
         x.flip = flag("oppositeDirection");
         let end = text("endBound");
         // Onshape shows and applies "Symmetric" only for Blind and Through all.
-        x.symmetric = flag("symmetric") && matches!(end.as_str(), "BLIND" | "THROUGH_ALL");
+        // (Older documents say it as the end itself, `SYMMETRIC`: blind, about the plane.)
+        x.symmetric = end == "SYMMETRIC"
+            || (flag("symmetric") && matches!(end.as_str(), "BLIND" | "THROUGH_ALL"));
         let depth = expr("depth");
         let (end_type, up_to) = self.end_bound(&end, f, "endBound", fr);
         x.end = end_type;
@@ -1989,7 +2528,9 @@ impl<'a> PartStudio<'a> {
                     x.start_offset = Some(Offset {
                         value: v,
                         expr: self.keep(&expr("startOffsetDistance"), Quantity::Length, v),
-                        flip: flag("startOffsetOppositeDirection"),
+                        // Onshape measures it along the sketch's normal whichever way the
+                        // extrude goes; cadrs along the extrude's direction.
+                        flip: flag("startOffsetOppositeDirection") != flag("oppositeDirection"),
                     });
                 }
             } else if let Some(t) = self.start_offset_to(&x, f) {
@@ -2037,6 +2578,7 @@ impl<'a> PartStudio<'a> {
                 angle: a.abs(),
                 expr: format!("{} deg", a.abs()),
                 flip: flag(pull) == (a < 0.0),
+                ..Default::default()
             })
         };
         let draft = draft_of("hasDraft", "draftAngle", "draftPullDirection");
@@ -2405,6 +2947,26 @@ impl<'a> PartStudio<'a> {
 
     /// For a start offset up to an entity (a plane, or a flat face parallel to the sketch): how
     /// far its plane is from the sketch plane along the extrude's direction.
+    /// A whole-sketch pick with "filter inner loops" (`outer`) as the regions it keeps, when
+    /// it leaves some out (see [`refs::outer_regions`]).
+    pub(crate) fn outer_regions(
+        &self,
+        sketch: cadrs_core::FeatureId,
+        outer: bool,
+    ) -> Option<Vec<cadrs_core::document::RegionRef>> {
+        if !outer {
+            return None;
+        }
+        let g = &self
+            .s
+            .doc
+            .element(self.el)?
+            .feature(sketch)?
+            .sketch()?
+            .geometry;
+        refs::outer_regions(sketch, g)
+    }
+
     fn start_offset_to(&mut self, x: &ExtrudeFeature, f: &Value) -> Option<f64> {
         let sketch = x
             .regions
@@ -3226,6 +3788,14 @@ fn model_edges<'q>(
     }
 }
 
+/// Which region inside a hole of a face [`PartStudio::hole_region`] looks for, if any.
+#[derive(Clone, Copy, PartialEq)]
+enum Hole {
+    No,
+    Only,
+    Most,
+}
+
 /// What a region query can turn out to be.
 pub(crate) enum FaceOrRegion {
     Face(cadrs_core::document::FaceRef),
@@ -3483,6 +4053,7 @@ fn plane_on(
         v: frame.v,
         seed: part.solid.face_point(fi),
         upright: false,
+        back: false,
     }))
 }
 

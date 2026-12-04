@@ -315,6 +315,9 @@ impl Rebuilder {
                 return Err("An asymmetric fillet takes the Distance control".into());
             }
             FilletControl::Conic => FilletProfile::Conic { rho: x.rho },
+            FilletControl::Curvature if x.magnitude_at_middle => FilletProfile::CurvatureShoulder {
+                shoulder: x.magnitude,
+            },
             FilletControl::Curvature => FilletProfile::Curvature {
                 magnitude: x.magnitude,
             },
@@ -734,7 +737,7 @@ impl Rebuilder {
             .filter(|p| p.part.features.last() == Some(&id))
             .collect();
         let mut change: Vec<Arc<crate::solid::Solid>> = if outward {
-            after_parts.iter().map(|p| p.part.solid.clone()).collect()
+            after_parts.iter().map(|p| p.part.solid.arc()).collect()
         } else {
             let walls: Vec<BodyId> = after_parts.iter().filter_map(|p| p.body).collect();
             let mut cavity = Vec::new();

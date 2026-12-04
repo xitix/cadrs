@@ -24,6 +24,9 @@ use cadrs_core::Store;
 use cadrs_onshape::{query, raw};
 
 fn main() -> ExitCode {
+    // Onshape's documents are rebuilt by Onshape's rules (its tolerances, and where its
+    // features differ from cadrs's own, its way).
+    cadrs_kernel::native::tol::use_rules(cadrs_kernel::native::tol::KernelRules::Onshape);
     // An import builds a Derived feature's source tab long before the feature: keep every
     // output the cache has room for, not only those of the last few rebuilds.
     cadrs_core::rebuild::keep_unused_for(u64::MAX);
@@ -251,7 +254,8 @@ fn import_one(
         if el.assembly_model().is_none()
             && features.iter().any(cadrs_core::Feature::is_part_feature)
         {
-            cadrs_core::rebuild::save_snapshot_now(features);
+            // (As the app builds it: with the Variable Studios' variables it names.)
+            cadrs_core::rebuild::save_snapshot_now(el.active_features());
         }
     }
     let mut line = format!("{}", imported.report);

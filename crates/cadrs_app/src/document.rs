@@ -411,23 +411,47 @@ fn spawn_shell(
                 },
             ));
             top_bar(root, &t, &doc_name, &profile);
-            // The toolbar runs the whole width, under the top bar, so the tools have room.
+            // The toolbar runs the whole width, under the top bar, so the tools have room. In a
+            // window too narrow for them (a phone's, a tablet's) it scrolls sideways: the
+            // wheel, a touchpad's fingers or a finger dragged along it (issue #305).
             root.spawn((
-                Name::new("toolbar"),
-                ToolbarRow,
+                Name::new("toolbar-strip"),
                 Node {
-                    height: Val::Px(t.toolbar_height),
                     flex_shrink: 0.0,
-                    padding: UiRect::horizontal(Val::Px(4.0)),
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(3.0),
-                    overflow: Overflow::clip(),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(t.radius_panel)),
                     ..default()
                 },
-                cadrs_ui::glass::panel(&t),
-            ));
+                Pickable::IGNORE,
+            ))
+            .with_children(|strip| {
+                let row = strip
+                    .spawn((
+                        Name::new("toolbar"),
+                        ToolbarRow,
+                        cadrs_ui::WheelScrollStrip,
+                        Node {
+                            height: Val::Px(t.toolbar_height),
+                            flex_grow: 1.0,
+                            min_width: Val::Px(0.0),
+                            padding: UiRect::horizontal(Val::Px(4.0)),
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(3.0),
+                            overflow: Overflow::scroll_x(),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(t.radius_panel)),
+                            ..default()
+                        },
+                        cadrs_ui::glass::panel(&t),
+                    ))
+                    .id();
+                // (Thin, under the tools: a click on a tool's lower edge is still the tool's.)
+                strip
+                    .spawn(cadrs_ui::horizontal_scrollbar("toolbar-hscroll", row))
+                    .entry::<Node>()
+                    .and_modify(|mut n| {
+                        n.height = Val::Px(4.0);
+                        n.bottom = Val::Px(0.0);
+                    });
+            });
             root.spawn((
                 Node {
                     flex_grow: 1.0,
@@ -913,7 +937,7 @@ fn view_tools(bar: &mut ChildSpawnerCommands, t: &Theme) {
                 "shell-doc-analysis-tools",
             ),
             ("view-mass", "mass-properties", "shell-doc-mass-properties"),
-            // P3F.5: the Simulation panel (`crate::simulation_ui`; cadrs_icons has no simulation
+            // P3F.5: the Simulation panel (`cadrs_app_simulation`; cadrs_icons has no simulation
             // icon: Thicken's deformed sheet stands in).
             ("panel-simulation", "thicken", "shell-doc-simulation"),
             // P3I.3: shown once a sheet metal model exists (`crate::sheetmetal_table`).
@@ -1506,7 +1530,11 @@ fn rebuild_element_ui(
         .map(|(id, _, kind)| (*id, *kind, sketching && *kind == TabKind::PartStudio));
     if new_toolbar != snapshot.toolbar {
         snapshot.toolbar = new_toolbar;
-        commands.entity(toolbar).despawn_children();
+        // (Another tab's tools start at their first.)
+        commands
+            .entity(toolbar)
+            .despawn_children()
+            .insert(ScrollPosition::default());
         match new_toolbar {
             Some((_, kind, _)) if area_of(kind).is_some() => {
                 if let Some(area) = area_of(kind) {
@@ -1520,18 +1548,16 @@ fn rebuild_element_ui(
                     .entity(toolbar)
                     .with_children(|tb| assembly_toolbar(tb, &t));
             }
-            Some((_, TabKind::Render, _)) => {
-                commands
-                    .entity(toolbar)
-                    .with_children(|tb| crate::render_ui::render_toolbar(tb, &t));
-            }
             // An area's (above): empty in a build without it.
-            Some((_, TabKind::CamStudio | TabKind::Drawing | TabKind::PcbStudio, _)) => {}
-            Some((_, TabKind::VariableStudio, _)) => {
-                commands
-                    .entity(toolbar)
-                    .with_children(|tb| crate::variable_studio_ui::toolbar(tb, &t));
-            }
+            Some((
+                _,
+                TabKind::CamStudio
+                | TabKind::Drawing
+                | TabKind::PcbStudio
+                | TabKind::Render
+                | TabKind::VariableStudio,
+                _,
+            )) => {}
             Some((_, TabKind::PartStudio, true)) => {
                 commands
                     .entity(toolbar)
@@ -1562,11 +1588,7 @@ fn rebuild_element_ui(
     } else if kind == TabKind::Drawing || kind == TabKind::VariableStudio {
         // The feature panel is hidden on a drawing (the Sheets flyout takes its place) and on
         // a Variable Studio (its table fills the tab).
-    } else if kind == TabKind::Render {
-        commands
-            .entity(panel)
-            .with_children(|p| crate::render_ui::render_panel(p, &t));
-    } else if kind == TabKind::CamStudio {
+    } else if kind == TabKind::CamStudio || kind == TabKind::Render {
         // An area's (above): empty in a build without it.
     } else if kind == TabKind::Assembly {
         commands
@@ -1835,6 +1857,16 @@ fn part_studio_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                     ToolButton::new(*name, *icon_name).tooltip(tr(tip)).build(t),
                     observe(|_: On<Activate>, mut commands: Commands| {
                         commands.queue(crate::extrude::begin_extrude);
+                    }),
+                ));
+                continue;
+            }
+            if *name == "custom-feature" {
+                // #476: a Derived of the Part Studio that defines the feature, merged with parts.
+                tb.spawn((
+                    ToolButton::new(*name, *icon_name).tooltip(tr(tip)).build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(crate::derived_ui::begin_custom);
                     }),
                 ));
                 continue;
@@ -2914,6 +2946,9 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
                         pane.spawn((
                             Name::new("instance-rows"),
                             crate::assembly::list::InstanceRows,
+                            cadrs_ui::virtual_rows::VirtualRows::new(
+                                crate::assembly::list::INSTANCE_ROW_PITCH,
+                            ),
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 ..default()
@@ -2956,7 +2991,7 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
                                 ..default()
                             },
                         ));
-                        // P3F.5 (A1.7): the simulation's loads (`crate::simulation_ui`).
+                        // P3F.5 (A1.7): the simulation's loads (`crate::simulation_area`).
                         pane.spawn((
                             TreeItem::new(
                                 "assembly-loads",
@@ -2965,11 +3000,11 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
                             .disclosure(Some(true))
                             .left(2.0)
                             .build(t),
-                            crate::simulation_ui::LoadsHeader,
+                            crate::simulation_area::LoadsHeader,
                         ));
                         pane.spawn((
                             Name::new("load-rows"),
-                            crate::simulation_ui::LoadRows,
+                            crate::simulation_area::LoadRows,
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 ..default()
@@ -2989,6 +3024,10 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
                         pane.spawn((
                             Name::new("mate-rows"),
                             crate::assembly::mates_list::MateRows,
+                            // (A long list builds the rows near what it shows.)
+                            cadrs_ui::virtual_rows::VirtualRows::new(
+                                crate::assembly::mates_list::MATE_ROW_PITCH,
+                            ),
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 ..default()
@@ -3659,7 +3698,7 @@ fn on_insert_menu_action(
         "create-cam-studio" => NewElementKind::CamStudio,
         "create-variable-studio" => NewElementKind::VariableStudio,
         "create-render-studio" => {
-            NewElementKind::RenderStudio(crate::render_ui::default_source(&doc))
+            NewElementKind::RenderStudio(crate::render_area::default_source(&doc))
         }
         "create-drawing" => {
             commands.queue(|w: &mut World| crate::drawing_area::open_create_drawing(w, None));
@@ -3774,7 +3813,15 @@ fn clear_toasts(mut commands: Commands) {
 fn on_pick_row_activate(
     a: On<Activate>,
     q: Query<&PickRow>,
-    instance_lists: Query<(Entity, &Children), With<crate::assembly::list::InstanceRows>>,
+    instance_lists: Query<
+        (
+            Entity,
+            &Children,
+            Option<&cadrs_ui::virtual_rows::VirtualRows>,
+        ),
+        With<crate::assembly::list::InstanceRows>,
+    >,
+    instance_slots: Option<Res<crate::assembly::list::InstanceRowSlots>>,
     mut instance_anchor: Local<crate::assembly::list::RangeAnchor>,
     button: Res<cadrs_ui::menu::LastPointerButton>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -3806,14 +3853,20 @@ fn on_pick_row_activate(
         {
             // Instance rows are direct children in displayed order. Folder headers, mate
             // connectors and other non-pickable rows are deliberately skipped.
-            if let Some((container, children)) = instance_lists
+            if let Some((container, children, window)) = instance_lists
                 .iter()
-                .find(|(_, children)| children.contains(&a.entity))
+                .find(|(_, children, _)| children.contains(&a.entity))
             {
-                let order: Vec<Pick> = children
-                    .iter()
-                    .filter_map(|e| q.get(e).ok().map(|r| r.0))
-                    .collect();
+                // A long list builds only the rows near what it shows: its order is then the
+                // list's own, so a range reaches a row that has scrolled out of the window.
+                let windowed = window.is_some_and(|w| w.window_for(w.total).is_some());
+                let order: Vec<Pick> = match instance_slots.as_ref().filter(|_| windowed) {
+                    Some(slots) => slots.order(),
+                    None => children
+                        .iter()
+                        .filter_map(|e| q.get(e).ok().map(|r| r.0))
+                        .collect(),
+                };
                 let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
                 let additive = keys.any_pressed([
                     KeyCode::ControlLeft,
@@ -3968,6 +4021,7 @@ enum RowKind {
     LinearPattern,
     CircularPattern,
     CurvePattern,
+    ScalePattern,
     Mirror,
     MateConnector,
     /// P3.10.
@@ -3978,12 +4032,15 @@ enum RowKind {
     Image,
     /// P3G.4.
     Derived,
+    /// A Custom feature: a Derived merged with parts (#476).
+    Custom,
     /// P3H.6.
     Composite,
     /// The surfacing features.
     Thicken,
     Helix,
     Thread,
+    Rib,
     Gear,
     Frame,
     FrameTrim,
@@ -4029,6 +4086,7 @@ fn row_kind(kind: &cadrs_core::FeatureKind) -> RowKind {
             cadrs_core::pattern::PatternKind::Linear => RowKind::LinearPattern,
             cadrs_core::pattern::PatternKind::Circular => RowKind::CircularPattern,
             cadrs_core::pattern::PatternKind::Curve => RowKind::CurvePattern,
+            cadrs_core::pattern::PatternKind::Scale => RowKind::ScalePattern,
         },
         cadrs_core::FeatureKind::Mirror(_) => RowKind::Mirror,
         cadrs_core::FeatureKind::MateConnector(_) => RowKind::MateConnector,
@@ -4037,6 +4095,7 @@ fn row_kind(kind: &cadrs_core::FeatureKind) -> RowKind {
         cadrs_core::FeatureKind::Composite(_) => RowKind::Composite,
         cadrs_core::FeatureKind::Import(_) => RowKind::Import,
         cadrs_core::FeatureKind::Image(_) => RowKind::Image,
+        cadrs_core::FeatureKind::Derived(d) if d.merge.is_some() => RowKind::Custom,
         cadrs_core::FeatureKind::Derived(_) => RowKind::Derived,
         cadrs_core::FeatureKind::Thicken(_) => RowKind::Thicken,
         cadrs_core::FeatureKind::Helix(_) | cadrs_core::FeatureKind::ProjectCurve(_) => {
@@ -4044,6 +4103,7 @@ fn row_kind(kind: &cadrs_core::FeatureKind) -> RowKind {
         }
         cadrs_core::FeatureKind::FaceBlend(_) => RowKind::Fillet,
         cadrs_core::FeatureKind::Thread(_) => RowKind::Thread,
+        cadrs_core::FeatureKind::Rib(_) => RowKind::Rib,
         cadrs_core::FeatureKind::Gear(_) => RowKind::Gear,
         cadrs_core::FeatureKind::Frame(_) => RowKind::Frame,
         cadrs_core::FeatureKind::FrameTrim(_) => RowKind::FrameTrim,
@@ -4097,11 +4157,13 @@ impl RowKind {
             RowKind::LinearPattern => "linear-pattern",
             RowKind::CircularPattern => "circular-pattern",
             RowKind::CurvePattern => "spline",
+            RowKind::ScalePattern => "scale-pattern",
             RowKind::Mirror => "mirror",
             RowKind::MateConnector => "mate-connector",
             RowKind::Draft => "draft",
             // Stand-in (see `docs/icon-migration.md`).
             RowKind::Derived => "file-import",
+            RowKind::Custom => "custom-feature",
             RowKind::Transform => "transform",
             RowKind::Composite => "composite-part",
             RowKind::Import => "file-import",
@@ -4110,6 +4172,7 @@ impl RowKind {
             // cadrs_icons has no helix or fill icon yet (recorded in PROGRESS.md).
             RowKind::Helix => "thread",
             RowKind::Thread => "thread",
+            RowKind::Rib => "rib",
             RowKind::Gear => "gear",
             RowKind::Frame => "frame",
             RowKind::FrameTrim => "frame-trim",

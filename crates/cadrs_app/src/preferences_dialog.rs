@@ -19,9 +19,9 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::import::SolidWorksImporter;
 use cadrs_core::preferences::{
-    ColorScheme, FrameStatsMode, GizmoStyle, GridStyle, IconStyle, IpList, Language, McpAccess,
-    MousePreset, OriginStyle, Preferences, SPACE_MOUSE_SPEEDS, SpaceMouseZoom, UI_SCALES,
-    ViewAction,
+    ColorScheme, DisplayChoice, FrameStatsMode, GizmoStyle, GridStyle, IconStyle, IpList, Language,
+    McpAccess, MousePreset, OriginStyle, PeerList, PeerListError, Preferences, SPACE_MOUSE_SPEEDS,
+    ScrollDevice, SpaceMouseZoom, TouchpadSwipe, UI_SCALES, ViewAction,
 };
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::{
@@ -53,7 +53,13 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(on_group_toggled)
         .add_observer(on_close)
         .add_observer(on_snap_commit)
-        .add_systems(Update, follow_texts);
+        .add_systems(
+            Update,
+            (
+                follow_texts,
+                follow_compute_status.run_if(any_with_component::<PrefsDialog>),
+            ),
+        );
 }
 
 /// The width of the labels' column.
@@ -165,6 +171,10 @@ pub struct PrefsDialog {
     port: String,
     /// The addresses let in to the MCP server, as typed.
     allowed: String,
+    /// The cadrs IDs computing for this machine, and those it computes for, as typed (P2P
+    /// compute).
+    compute_peers: String,
+    compute_allowed: String,
     snap: String,
     tolerance: String,
     /// What the search field holds.
@@ -183,6 +193,8 @@ impl PrefsDialog {
             seeds,
             port: p.mcp.port.to_string(),
             allowed: p.mcp.allowed.text(),
+            compute_peers: p.compute.peers.text(),
+            compute_allowed: p.compute.allowed.text(),
             snap: degrees(p.rotation_snap_degrees()),
             tolerance: degrees(p.rotation_snap_tolerance_degrees()),
             query: String::new(),
@@ -197,6 +209,8 @@ impl PrefsDialog {
             || self.port != self.kept.mcp.port.to_string()
             || (self.draft.mcp.access == McpAccess::Allowed
                 && IpList::parse(&self.allowed).ok() != Some(self.kept.mcp.allowed))
+            || PeerList::parse(&self.compute_peers).ok() != Some(self.kept.compute.peers)
+            || PeerList::parse(&self.compute_allowed).ok() != Some(self.kept.compute.allowed)
             || parse_rotation_snap(&self.snap) != Some(self.kept.rotation_snap_degrees())
             || parse_rotation_snap(&self.tolerance)
                 != Some(self.kept.rotation_snap_tolerance_degrees())
@@ -216,6 +230,7 @@ impl PrefsDialog {
                 p.gizmo = d.gizmo;
                 p.icons = d.icons;
                 p.frame_stats = d.frame_stats;
+                p.display_quality = d.display_quality;
                 p.vsync = d.vsync;
                 p.profile_cpu = d.profile_cpu;
             }
@@ -224,6 +239,8 @@ impl PrefsDialog {
                 p.keep_camera_up = d.keep_camera_up;
                 p.orbit_about_pointer = d.orbit_about_pointer;
                 p.invert_wheel_zoom = d.invert_wheel_zoom;
+                p.touchpad_swipe = d.touchpad_swipe;
+                p.scroll_device = d.scroll_device;
                 p.sketch_view_normal = d.sketch_view_normal;
                 p.space_mouse_zoom = d.space_mouse_zoom;
                 p.space_mouse_speed = d.space_mouse_speed;
@@ -243,7 +260,12 @@ impl PrefsDialog {
                 self.port = d.mcp.port.to_string();
                 self.allowed = d.mcp.allowed.text();
             }
-            Section::FeatureFlags => p.feature_flags = d.feature_flags,
+            Section::FeatureFlags => {
+                p.feature_flags = d.feature_flags;
+                p.compute = d.compute;
+                self.compute_peers.clear();
+                self.compute_allowed.clear();
+            }
         }
     }
 }
@@ -486,6 +508,8 @@ struct Group {
 /// What the pages show that isn't a preference.
 struct Facts {
     cadrs_id: Option<String>,
+    /// P2P compute's status ([`crate::compute::status`]).
+    compute_status: String,
 }
 
 fn options<T: Copy + PartialEq>(all: &[T], label: impl Fn(T) -> String, now: T) -> Control {
@@ -546,6 +570,15 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                 "fps frame rate panel performance f12",
                 options(FrameStatsMode::ALL, frame_stats_label, p.frame_stats),
             )];
+            display.push(
+                Row::new(
+                    "pref-display-quality",
+                    tr("preferences-display-quality"),
+                    "display quality detail level lod draft performance large assembly fps",
+                    options(DisplayChoice::ALL, display_quality_label, p.display_quality),
+                )
+                .note("preferences-display-quality-note"),
+            );
             // A page presents as the browser does, and has no system times to show.
             if cfg!(not(target_arch = "wasm32")) {
                 display.push(
@@ -705,6 +738,50 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                         )
                         .note("preferences-sketch-view-normal-note"),
                     ],
+                },
+                // Issues #230, #305: two fingers on a touchpad, and which device scrolls.
+                Group {
+                    key: "preferences-touchpad-heading",
+                    rows: vec![
+                        Row::new(
+                            "pref-touchpad-swipe",
+                            tr("preferences-touchpad-swipe"),
+                            "touchpad trackpad two finger swipe scroll rotate orbit pan zoom \
+                             pinch gesture laptop",
+                            options(TouchpadSwipe::ALL, touchpad_swipe_label, p.touchpad_swipe),
+                        )
+                        .note("preferences-touchpad-swipe-note"),
+                        Row::new(
+                            "pref-scroll-device",
+                            tr("preferences-scroll-device"),
+                            "touchpad trackpad mouse wheel scroll device automatic detect",
+                            options(ScrollDevice::ALL, scroll_device_label, p.scroll_device),
+                        )
+                        .note("preferences-scroll-device-note"),
+                    ],
+                },
+                // What fingers on a touch screen do: to read (and to find by a search).
+                Group {
+                    key: "preferences-touch-heading",
+                    rows: [
+                        ("pref-touch-one", "preferences-touch-one"),
+                        ("pref-touch-two", "preferences-touch-two"),
+                        ("pref-touch-hold", "preferences-touch-hold"),
+                    ]
+                    .into_iter()
+                    .map(|(name, label)| {
+                        Row::new(
+                            name,
+                            tr(label),
+                            "touch screen finger tap drag pinch hold phone tablet gesture \
+                             right click rotate pan zoom",
+                            Control::Custom(Box::new(move |r, _| {
+                                r.spawn((Name::new(name), Node::default()));
+                            })),
+                        )
+                        .note(&format!("{label}-note"))
+                    })
+                    .collect(),
                 },
                 Group {
                     key: "preferences-space-mouse-heading",
@@ -910,9 +987,12 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                 .collect(),
             }]
         }
-        Section::FeatureFlags => vec![Group {
-            key: "preferences-group-features",
-            rows: vec![
+        Section::FeatureFlags => {
+            let (peers, allowed) = (s.compute_peers.clone(), s.compute_allowed.clone());
+            let id = facts.cadrs_id.clone();
+            let status = facts.compute_status.clone();
+            let flags = p.feature_flags;
+            let mut rows = vec![
                 Row::new(
                     "pref-feature-social",
                     tr("preferences-feature-social"),
@@ -920,8 +1000,128 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                     Control::Switch(tr("preferences-feature-experimental"), p.feature_flags.social),
                 )
                 .note("preferences-feature-social-note"),
-            ],
-        }],
+                Row::new(
+                    "pref-feature-p2p-compute-use",
+                    tr("preferences-feature-p2p-compute-use"),
+                    "experimental feature flag p2p compute use peer workstation faster rebuild distributed offload",
+                    Control::Switch(
+                        tr("preferences-feature-experimental"),
+                        flags.p2p_compute_use,
+                    ),
+                )
+                .note("preferences-feature-p2p-compute-use-note"),
+            ];
+            // What each flag asks for, under it while it is on.
+            if flags.p2p_compute_use {
+                rows.push(
+                    Row::new(
+                        "pref-compute-peers",
+                        tr("preferences-compute-peers"),
+                        "compute on peers cadrs id workstation",
+                        Control::Custom(Box::new(move |r, t| {
+                            r.spawn(
+                                TextInput::new("pref-compute-peers")
+                                    .value(peers)
+                                    .placeholder(tr("preferences-compute-ids-placeholder"))
+                                    .width(Val::Px(300.0))
+                                    .build(t),
+                            );
+                        })),
+                    )
+                    .note("preferences-compute-peers-note"),
+                );
+                rows.push(
+                    Row::new(
+                        "pref-compute-here-too",
+                        tr("preferences-compute-here-too"),
+                        "compute here too race local first answer",
+                        Control::Switch(tr("shell-prefs-enabled"), p.compute.here_too),
+                    )
+                    .note("preferences-compute-here-too-note"),
+                );
+            }
+            rows.push(
+                Row::new(
+                    "pref-feature-p2p-compute-provide",
+                    tr("preferences-feature-p2p-compute-provide"),
+                    "experimental feature flag p2p compute provide serve peers workstation share",
+                    Control::Switch(
+                        tr("preferences-feature-experimental"),
+                        flags.p2p_compute_provide,
+                    ),
+                )
+                .note("preferences-feature-p2p-compute-provide-note"),
+            );
+            if flags.p2p_compute_provide {
+                rows.push(Row::new(
+                    "pref-compute-own-id",
+                    tr("shell-share-cadrs-id"),
+                    "compute id identity peer",
+                    Control::Custom(Box::new(move |r, t| match id {
+                        Some(id) => {
+                            r.spawn(
+                                SelectableText::new("pref-compute-own-id")
+                                    .value(id)
+                                    .font(t.font_sm, FontWeight::NORMAL)
+                                    .copy_button()
+                                    .build(t),
+                            );
+                        }
+                        None => {
+                            r.spawn((
+                                Name::new("pref-compute-own-id"),
+                                t.text(
+                                    tr("shell-prefs-id-while-online"),
+                                    t.font_base,
+                                    FontWeight::NORMAL,
+                                    t.muted_foreground,
+                                ),
+                            ));
+                        }
+                    })),
+                ));
+                rows.push(
+                    Row::new(
+                        "pref-compute-allowed",
+                        tr("preferences-compute-allowed"),
+                        "compute for allowed peers cadrs id",
+                        Control::Custom(Box::new(move |r, t| {
+                            r.spawn(
+                                TextInput::new("pref-compute-allowed")
+                                    .value(allowed)
+                                    .placeholder(tr("preferences-compute-ids-placeholder"))
+                                    .width(Val::Px(300.0))
+                                    .build(t),
+                            );
+                        })),
+                    )
+                    .note("preferences-compute-allowed-note"),
+                );
+            }
+            if flags.p2p_compute_use || flags.p2p_compute_provide {
+                rows.push(Row::new(
+                    "pref-compute-status",
+                    tr("preferences-compute-status"),
+                    "compute status connected peers",
+                    Control::Custom(Box::new(move |r, t| {
+                        // (Wrapped, as a note: a reason can be long.)
+                        r.spawn((
+                            Name::new("pref-compute-status"),
+                            t.text(status, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
+                            Node {
+                                max_width: Val::Px(NOTE_W),
+                                ..default()
+                            },
+                        ))
+                        .insert(TextLayout::default());
+                    })),
+                ));
+            }
+            vec![Group {
+                key: "preferences-group-features",
+                rows,
+            }]
+        }
     }
 }
 
@@ -969,6 +1169,22 @@ fn solidworks_label(i: SolidWorksImporter) -> String {
     })
 }
 
+fn touchpad_swipe_label(s: TouchpadSwipe) -> String {
+    tr(match s {
+        TouchpadSwipe::Rotate => "preferences-touchpad-swipe-rotate",
+        TouchpadSwipe::Pan => "preferences-touchpad-swipe-pan",
+        TouchpadSwipe::Zoom => "preferences-touchpad-swipe-zoom",
+    })
+}
+
+fn scroll_device_label(d: ScrollDevice) -> String {
+    tr(match d {
+        ScrollDevice::Automatic => "preferences-scroll-device-automatic",
+        ScrollDevice::Wheel => "preferences-scroll-device-wheel",
+        ScrollDevice::Touchpad => "preferences-scroll-device-touchpad",
+    })
+}
+
 fn grid_label(g: GridStyle) -> String {
     tr(match g {
         GridStyle::Off => "preferences-grid-off",
@@ -1008,6 +1224,16 @@ fn icon_style_label(s: IconStyle) -> String {
     })
 }
 
+fn display_quality_label(c: DisplayChoice) -> String {
+    tr(match c {
+        DisplayChoice::Automatic => "preferences-display-quality-automatic",
+        DisplayChoice::Draft => "preferences-display-quality-draft",
+        DisplayChoice::Low => "preferences-display-quality-low",
+        DisplayChoice::Medium => "preferences-display-quality-medium",
+        DisplayChoice::Full => "preferences-display-quality-full",
+    })
+}
+
 fn frame_stats_label(m: FrameStatsMode) -> String {
     tr(match m {
         FrameStatsMode::Off => "preferences-frame-stats-off",
@@ -1026,6 +1252,7 @@ fn rebuild(world: &mut World) {
     let theme = world.resource::<Theme>().clone();
     let facts = Facts {
         cadrs_id: cadrs_net::cadrs_id(world.get_resource::<cadrs_net::bevy_iroh::Iroh>()),
+        compute_status: crate::compute::status(world, s.draft.feature_flags),
     };
     let sidebar = world
         .query_filtered::<Entity, With<PrefsSidebar>>()
@@ -1240,11 +1467,14 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         gizmo: draft.gizmo,
         icons: draft.icons,
         frame_stats: draft.frame_stats,
+        display_quality: draft.display_quality,
         vsync: draft.vsync,
         mouse: draft.mouse,
         keep_camera_up: draft.keep_camera_up,
         orbit_about_pointer: draft.orbit_about_pointer,
         invert_wheel_zoom: draft.invert_wheel_zoom,
+        touchpad_swipe: draft.touchpad_swipe,
+        scroll_device: draft.scroll_device,
         sketch_view_normal: kept.sketch_view_normal,
         space_mouse_zoom: draft.space_mouse_zoom,
         space_mouse_speed: draft.space_mouse_speed,
@@ -1254,6 +1484,7 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         public_documents: kept.public_documents,
         // An experimental feature starts (or stops) at Apply.
         feature_flags: kept.feature_flags,
+        compute: kept.compute,
         mcp: kept.mcp,
         rotation_snap_degrees: kept.rotation_snap_degrees,
         rotation_snap_tolerance_degrees: kept.rotation_snap_tolerance_degrees,
@@ -1354,6 +1585,18 @@ fn on_select(
             Some(&m) => Box::new(move |s| s.draft.frame_stats = m),
             None => return,
         },
+        "pref-display-quality" => match DisplayChoice::ALL.get(i) {
+            Some(&c) => Box::new(move |s| s.draft.display_quality = c),
+            None => return,
+        },
+        "pref-touchpad-swipe" => match TouchpadSwipe::ALL.get(i) {
+            Some(&v) => Box::new(move |s| s.draft.touchpad_swipe = v),
+            None => return,
+        },
+        "pref-scroll-device" => match ScrollDevice::ALL.get(i) {
+            Some(&v) => Box::new(move |s| s.draft.scroll_device = v),
+            None => return,
+        },
         "pref-space-mouse-zoom" => match SpaceMouseZoom::ALL.get(i) {
             Some(&z) => Box::new(move |s| s.draft.space_mouse_zoom = z),
             None => return,
@@ -1412,9 +1655,21 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
         "pref-public-documents" => |s, on| s.draft.public_documents = on,
         "pref-mcp-enabled" => |s, on| s.draft.mcp.enabled = on,
         "pref-feature-social" => |s, on| s.draft.feature_flags.social = on,
+        "pref-feature-p2p-compute-use" => |s, on| s.draft.feature_flags.p2p_compute_use = on,
+        "pref-feature-p2p-compute-provide" => {
+            |s, on| s.draft.feature_flags.p2p_compute_provide = on
+        }
+        "pref-compute-here-too" => |s, on| s.draft.compute.here_too = on,
         _ => return,
     };
-    commands.queue(move |w: &mut World| edit(w, |s| change(s, on)));
+    // (The compute flags show what they ask for under them.)
+    let rows_follow = name.as_str().starts_with("pref-feature-p2p-compute");
+    commands.queue(move |w: &mut World| {
+        edit(w, |s| change(s, on));
+        if rows_follow {
+            rebuild(w);
+        }
+    });
 }
 
 /// A heading folded or unfolded stays so as the page is made again.
@@ -1435,6 +1690,37 @@ fn on_group_toggled(
             s.folded.remove(key);
         } else {
             s.folded.insert(key.to_string());
+        }
+    }
+}
+
+/// P2P compute's status, as it changes, while the dialog shows it (a few times a second).
+fn follow_compute_status(world: &mut World, mut last: Local<Option<web_time::Instant>>) {
+    let now = web_time::Instant::now();
+    if last.is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(250)) {
+        return;
+    }
+    *last = Some(now);
+    let mut q = world.query::<(&Name, &Text)>();
+    let Some(shown) = q
+        .iter(world)
+        .find(|(n, _)| n.as_str() == "pref-compute-status")
+        .map(|(_, t)| t.0.clone())
+    else {
+        return;
+    };
+    let mut dialogs = world.query::<&PrefsDialog>();
+    let Some(flags) = dialogs.iter(world).next().map(|s| s.draft.feature_flags) else {
+        return;
+    };
+    let now = crate::compute::status(world, flags);
+    if now != shown {
+        let mut q = world.query::<(&Name, &mut Text)>();
+        if let Some((_, mut t)) = q
+            .iter_mut(world)
+            .find(|(n, _)| n.as_str() == "pref-compute-status")
+        {
+            t.0 = now;
         }
     }
 }
@@ -1477,6 +1763,12 @@ fn follow_texts(
             }
             "pref-mcp-allowed-field" if value != s.allowed => {
                 commands.queue(move |w: &mut World| edit(w, |s| s.allowed = value));
+            }
+            "pref-compute-peers-field" if value != s.compute_peers => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.compute_peers = value));
+            }
+            "pref-compute-allowed-field" if value != s.compute_allowed => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.compute_allowed = value));
             }
             _ => {}
         }
@@ -1550,7 +1842,51 @@ pub fn apply(world: &mut World) -> bool {
             return false;
         }
     };
+    // The cadrs IDs of P2P compute, the same way.
+    // (Not asked for while its flag is off: what was kept stays.)
+    let ids = |text: &str, used: bool, kept: PeerList| {
+        let parsed = PeerList::parse(text).and_then(|list| {
+            match list.iter().find(|id| !crate::compute::is_key(*id)) {
+                Some(id) => Err(PeerListError::NotAnId(id.to_string())),
+                None => Ok(list),
+            }
+        });
+        match parsed {
+            Ok(list) => Ok(list),
+            Err(_) if !used => Ok(kept),
+            Err(what) => Err(what),
+        }
+    };
+    let lists = ids(
+        &s.compute_peers,
+        s.draft.feature_flags.p2p_compute_use,
+        s.kept.compute.peers,
+    )
+    .and_then(|peers| {
+        ids(
+            &s.compute_allowed,
+            s.draft.feature_flags.p2p_compute_provide,
+            s.kept.compute.allowed,
+        )
+        .map(|allowed| (peers, allowed))
+    });
+    let (compute_peers, compute_allowed) = match lists {
+        Ok(lists) => lists,
+        Err(what) => {
+            show_section(world, Section::FeatureFlags);
+            let said = match what {
+                PeerListError::NotAnId(text) => {
+                    tr_with("preferences-compute-ids-invalid", &[("text", &text)])
+                }
+                PeerListError::TooMany => tr("preferences-compute-ids-too-many"),
+            };
+            crate::linked::toast(world, said);
+            return false;
+        }
+    };
     let mut draft = s.draft;
+    draft.compute.peers = compute_peers;
+    draft.compute.allowed = compute_allowed;
     draft.mcp.allowed = allowed;
     draft.rotation_snap_degrees = snap.unwrap_or_default();
     draft.rotation_snap_tolerance_degrees = tolerance.unwrap_or_default();
@@ -1573,6 +1909,8 @@ pub fn apply(world: &mut World) -> bool {
         s.kept_seeds = s.seeds.clone();
         s.port = port.to_string();
         s.allowed = allowed.text();
+        s.compute_peers = compute_peers.text();
+        s.compute_allowed = compute_allowed.text();
         s.snap = degrees(draft.rotation_snap_degrees);
         s.tolerance = degrees(draft.rotation_snap_tolerance_degrees);
     }
@@ -1646,7 +1984,10 @@ pub(crate) fn parse_rotation_snap(text: &str) -> Option<f64> {
 pub(crate) fn reference_markdown() -> String {
     use crate::docs_reference::{GENERATED, escape};
     let dialog = PrefsDialog::new(Preferences::default(), String::new());
-    let facts = Facts { cadrs_id: None };
+    let facts = Facts {
+        cadrs_id: None,
+        compute_status: String::new(),
+    };
     let gesture_rows: Vec<&str> = ACTIONS.iter().map(|(_, name, _)| *name).collect();
     let mut out = String::from(GENERATED);
     out.push_str(
@@ -1875,6 +2216,65 @@ mod tests {
         edit(&mut world, PrefsDialog::restore_section);
         assert!(apply(&mut world));
         assert_eq!(now(&world), (GizmoStyle::SphereXyz, IconStyle::Coloured));
+    }
+
+    /// Navigation › Touchpad (issues #230, #305): the swipe's action and the scrolling device
+    /// are rows of the page, found by a search for "trackpad", previewed while the dialog is
+    /// open, kept at Apply and put back by Restore Defaults there.
+    #[test]
+    fn the_touchpad_settings_are_previewed_kept_and_restored() {
+        let mut world = world();
+        let now = |world: &World| {
+            let p = world.resource::<LocalPreferences>().0;
+            (p.touchpad_swipe, p.scroll_device)
+        };
+        let defaults = (TouchpadSwipe::Rotate, ScrollDevice::Automatic);
+        open_preferences(&mut world);
+        show(&mut world, Section::Navigation);
+        assert!(named::<SelectState>(&mut world, "pref-touchpad-swipe").is_some());
+        assert!(named::<SelectState>(&mut world, "pref-scroll-device").is_some());
+        // What a touch screen's fingers do is there to read.
+        for row in ["pref-touch-one", "pref-touch-two", "pref-touch-hold"] {
+            assert!(named::<Node>(&mut world, row).is_some(), "{row}");
+        }
+        show(&mut world, Section::Interface);
+        assert!(named::<SelectState>(&mut world, "pref-touchpad-swipe").is_none());
+        edit(&mut world, |s| s.query = "trackpad".into());
+        rebuild(&mut world);
+        assert!(named::<SelectState>(&mut world, "pref-touchpad-swipe").is_some());
+        assert!(named::<SelectState>(&mut world, "pref-scroll-device").is_some());
+        assert!(named::<SelectState>(&mut world, "pref-grid").is_none());
+        edit(&mut world, |s| s.query.clear());
+
+        edit(&mut world, |s| {
+            s.draft.touchpad_swipe = TouchpadSwipe::Pan;
+            s.draft.scroll_device = ScrollDevice::Touchpad;
+        });
+        assert_eq!(now(&world), (TouchpadSwipe::Pan, ScrollDevice::Touchpad));
+        assert!(dialog(&mut world).dirty());
+        cancel(&mut world);
+        assert_eq!(now(&world), defaults);
+
+        open_preferences(&mut world);
+        edit(&mut world, |s| {
+            s.draft.touchpad_swipe = TouchpadSwipe::Zoom;
+            s.draft.scroll_device = ScrollDevice::Wheel;
+        });
+        assert!(apply(&mut world));
+        cancel(&mut world);
+        assert_eq!(now(&world), (TouchpadSwipe::Zoom, ScrollDevice::Wheel));
+
+        // Restore Defaults on another page leaves them; on Navigation it puts them back.
+        open_preferences(&mut world);
+        edit(&mut world, PrefsDialog::restore_section);
+        assert!(apply(&mut world));
+        assert_eq!(now(&world), (TouchpadSwipe::Zoom, ScrollDevice::Wheel));
+        edit(&mut world, |s| {
+            s.section = Section::Navigation;
+            s.restore_section();
+        });
+        assert!(apply(&mut world));
+        assert_eq!(now(&world), defaults);
     }
 
     /// The MCP server's access: this computer only unless chosen otherwise; the addresses

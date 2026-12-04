@@ -6,7 +6,10 @@ use crate::ids::stable_u128;
 use cadrs_core::advanced::{
     LoftCondition, LoftFeature, LoftProfile, PathRef, SplitFeature, SplitToolRef, SplitType,
 };
-use cadrs_core::applied::{ChamferFeature, ChamferType, EdgeOrFace, FilletFeature, FilletType};
+use cadrs_core::applied::{
+    ChamferFeature, ChamferType, EdgeOrFace, FilletControl, FilletFeature, FilletMeasurement,
+    FilletType,
+};
 use cadrs_core::command::CommandError;
 use cadrs_core::commands::{AddFeature, RenameFeature};
 use cadrs_core::derived::DerivedFeature;
@@ -102,6 +105,9 @@ impl PartStudio<'_> {
         // Each pick's candidate parts and, where several, how strongly its topology points at
         // each.
         let mut picks: Vec<(Vec<PartId>, HashMap<PartId, f64>)> = Vec::new();
+        // The picks that name a body of an imported file by Onshape's tag for it, which cadrs
+        // can't read: which of the import's bodies each means is unknown.
+        let mut tagged: Vec<usize> = Vec::new();
         for p in refs::picks(param(f, id)) {
             let Pick::Query(q) = p else {
                 *lost += 1;
@@ -112,7 +118,10 @@ impl PartStudio<'_> {
                 picks.push((vec![member], HashMap::new()));
                 continue;
             }
-            let mut found = body_parts_in(&q, &self.features, &parts, &doc);
+            let mut found = match self.derived_bodies(&q, &parts) {
+                Some(found) => found,
+                None => body_parts_in(&q, &self.features, &parts, &doc),
+            };
             // A piece of a split body: every part the splitting operation touched is a candidate.
             if q.get("queryType").and_then(Q::as_str) == Some("SPLIT")
                 && let Some(op) = q
@@ -152,6 +161,11 @@ impl PartStudio<'_> {
                         .collect::<Vec<_>>()
                 );
             }
+            if q.get("queryType").and_then(Q::as_str) == Some("IMPORT")
+                && q.get("importTag").is_some()
+            {
+                tagged.push(picks.len());
+            }
             picks.push((found, votes));
         }
         // Picks of several candidates get distinct parts, strongest evidence first (a boolean's
@@ -166,7 +180,8 @@ impl PartStudio<'_> {
             .filter(|(i, _)| chosen[*i].is_none())
             .flat_map(|(i, (_, v))| v.iter().map(move |(p, s)| (*s, i, *p)))
             .collect();
-        offers.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // (Ties in the parts' order, not the votes' hash order: the same import every run.)
+        offers.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         for (_, i, p) in offers {
             if chosen[i].is_none() && !chosen.contains(&Some(p)) {
                 chosen[i] = Some(p);
@@ -178,6 +193,13 @@ impl PartStudio<'_> {
                 Some(p) => vec![p],
                 // No evidence: the candidates by history, unless that was every part.
                 None if picks[i].0.len() < parts.len() => picks[i].0.clone(),
+                // As many tagged picks as the import has bodies: all of them.
+                None if tagged.contains(&i)
+                    && tagged.iter().filter(|j| picks[**j].0 == picks[i].0).count()
+                        >= picks[i].0.len() =>
+                {
+                    picks[i].0.clone()
+                }
                 None => Vec::new(),
             };
             if ids.is_empty() {
@@ -190,6 +212,13 @@ impl PartStudio<'_> {
             }
         }
         out
+    }
+
+    /// The parts a Derived feature's `COPY` of bodies means: what its source query finds in
+    /// the source studio, as the parts the Derived feature made of them here. `None` when the
+    /// query isn't one, or nothing of it is found.
+    fn derived_bodies(&self, q: &Q, parts: &[cadrs_core::parts::Part]) -> Option<Vec<PartId>> {
+        derived_bodies_in(q, &self.derived, parts)
     }
 
     /// How strongly the entities in the query's TOPOLOGY disambiguation point at each of the
@@ -207,13 +236,44 @@ impl PartStudio<'_> {
             .map(Q::items)
             .unwrap_or_default()
         {
-            if d.get("disambiguationType").and_then(Q::as_str) != Some("TOPOLOGY") {
-                continue;
-            }
-            for e in d.get("entities").map(Q::items).unwrap_or_default() {
+            // TOPOLOGY names entities of the body; ORIGINAL_DEPENDENCY the sketch curves it was
+            // swept from (a SWEPT_BODY of an extrude that made several), which are its sides.
+            let ents = match d.get("disambiguationType").and_then(Q::as_str) {
+                Some("TOPOLOGY") => d.get("entities"),
+                Some("ORIGINAL_DEPENDENCY") => d.get("originals"),
+                _ => continue,
+            };
+            for e in ents.map(Q::items).unwrap_or_default() {
                 let e = match e {
                     Q::Array(pair) if !pair.is_empty() => &pair[0],
                     e => e,
+                };
+                // An original of a swept body: the side face the body's operation swept it to.
+                let swept;
+                let e = match (
+                    d.get("disambiguationType").and_then(Q::as_str),
+                    q.get("queryType").and_then(Q::as_str),
+                    q.get("operationId"),
+                ) {
+                    (Some("ORIGINAL_DEPENDENCY"), Some("SWEPT_BODY"), Some(op)) => {
+                        let m = |kv: Vec<(&str, Q)>| {
+                            Q::Map(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+                        };
+                        swept = m(vec![
+                            ("queryType", Q::Str("SWEPT_FACE".into())),
+                            ("entityType", Q::Str("FACE".into())),
+                            ("operationId", op.clone()),
+                            (
+                                "disambiguationData",
+                                Q::Array(vec![m(vec![
+                                    ("disambiguationType", Q::Str("ORIGINAL_DEPENDENCY".into())),
+                                    ("originals", Q::Array(vec![e.clone()])),
+                                ])]),
+                            ),
+                        ]);
+                        &swept
+                    }
+                    _ => e,
                 };
                 let mut on: Vec<PartId> = Vec::new();
                 for ent in model.eval(e) {
@@ -222,6 +282,9 @@ impl PartStudio<'_> {
                     if among.contains(&id) && !on.contains(&id) {
                         on.push(id);
                     }
+                }
+                if std::env::var_os("CADRS_ONSHAPE_DEBUG_VOTES").is_some() {
+                    eprintln!("  VOTE {} -> {:?}", self.describe(e), on);
                 }
                 for id in &on {
                     *votes.entry(*id).or_default() += 1.0 / on.len() as f64;
@@ -239,6 +302,9 @@ impl PartStudio<'_> {
         for p in refs::picks(param(f, id)) {
             let Pick::Query(q) = p else {
                 *lost += 1;
+                if std::env::var_os("CADRS_ONSHAPE_DEBUG").is_some() {
+                    eprintln!("LOSTEDGE {} {id} | not a query: {p:?}", f["name"]);
+                }
                 continue;
             };
             let found: Vec<EdgeOrFace> = if q.get("entityType").and_then(Q::as_str) == Some("FACE")
@@ -305,6 +371,63 @@ impl PartStudio<'_> {
         ))
     }
 
+    /// A curve of a sketch a Derived feature brought in (a `COPY` by the Derived feature of the
+    /// source's `SKETCH_ENTITY`): the derived copy of that sketch, which keeps its curves' ids.
+    /// The Derived feature is made to bring that sketch in if it chose its parts.
+    fn derived_sketch_curve(&mut self, q: &Q) -> Option<(FeatureId, CurveId)> {
+        let (fid, lazy) = self
+            .derived
+            .get(op_feature(q.get("operationId")?.as_str()?))?
+            .clone();
+        // The source's sketch entity whole (`<derived feature>.merge.<sketch op>`), or a copy
+        // by the Derived feature of it.
+        let (from, inner) = match q.get("queryType")?.as_str()? {
+            "SKETCH_ENTITY" => {
+                let op = q.get("operationId")?.as_str()?;
+                (q, op.split_once(".merge.")?.1)
+            }
+            "COPY" => {
+                let from = q.get("derivedFrom")?;
+                let from = from.items().first().unwrap_or(from);
+                if from.get("queryType")?.as_str()? != "SKETCH_ENTITY" {
+                    return None;
+                }
+                let op = from.get("operationId")?.as_str()?;
+                (
+                    from,
+                    &op[op.find(".derived.*.merge.")? + ".derived.*.merge.".len()..],
+                )
+            }
+            _ => return None,
+        };
+        let ctx = lazy.get()?;
+        let (map, _) = ctx.sketches.get(op_feature(inner))?;
+        let curve = *map.curves.get(from.get("sketchEntityId")?.as_str()?)?;
+        let source = map.feature;
+        let x = self
+            .s
+            .doc
+            .element(self.el)
+            .and_then(|e| e.feature(fid))
+            .and_then(|f| match &f.kind {
+                FeatureKind::Derived(x) => Some((**x).clone()),
+                _ => None,
+            })?;
+        if !x.includes_sketch(source) {
+            let mut x = x;
+            x.selection.sketches.push(source);
+            self.s
+                .run(&cadrs_core::commands::SetFeature {
+                    element: self.el,
+                    feature: fid,
+                    kind: FeatureKind::Derived(Box::new(x)),
+                    label: "Derived".into(),
+                })
+                .ok()?;
+        }
+        Some((cadrs_core::derived::derived_entity(fid, source, 0), curve))
+    }
+
     /// A Mate connector feature a query picks (its axes: `<feature>.mateConnectorOp`).
     fn connector_of(&self, q: &Q) -> Option<ConnectorRef> {
         let op = q.get("operationId")?.as_str()?;
@@ -324,7 +447,10 @@ impl PartStudio<'_> {
                 Pick::Query(q) => Some(q),
                 _ => None,
             })?;
-        if let Some((sketch, curve)) = self.sketch_curve(&q) {
+        if let Some((sketch, curve)) = self
+            .sketch_curve(&q)
+            .or_else(|| self.derived_sketch_curve(&q))
+        {
             return Some(AxisRef::SketchCurve { sketch, curve });
         }
         if let Some(c) = self.connector_of(&q) {
@@ -345,11 +471,33 @@ impl PartStudio<'_> {
             return Some(DirectionRef::PlaneNormal(p));
         }
         let Pick::Query(q) = pick else { return None };
-        if let Some((sketch, curve)) = self.sketch_curve(&q) {
+        if let Some((sketch, curve)) = self
+            .sketch_curve(&q)
+            .or_else(|| self.derived_sketch_curve(&q))
+        {
             return Some(DirectionRef::SketchLine { sketch, curve });
         }
         if let Some(c) = self.connector_of(&q) {
             return Some(DirectionRef::Connector(c));
+        }
+        // A cap edge an extrude made of one sketch line: along that line, as Onshape reads it
+        // (a model edge's own direction is cadrs's choice).
+        if q.get("queryType").and_then(Q::as_str) == Some("CAP_EDGE")
+            && let [o] = &q
+                .get("disambiguationData")
+                .map(Q::items)
+                .unwrap_or_default()
+                .iter()
+                .filter(|d| {
+                    d.get("disambiguationType").and_then(Q::as_str) == Some("ORIGINAL_DEPENDENCY")
+                })
+                .flat_map(|d| d.get("originals").map(Q::items).unwrap_or_default())
+                .collect::<Vec<_>>()[..]
+            && let Some((sketch, curve)) = self
+                .sketch_curve(o)
+                .or_else(|| self.derived_sketch_curve(o))
+        {
+            return Some(DirectionRef::SketchLine { sketch, curve });
         }
         let parts = self.parts();
         let model = self.model(&parts);
@@ -528,24 +676,74 @@ impl PartStudio<'_> {
             ));
         }
         Self::lost_note(fr, lost, "edge selections");
-        if Self::text(f, "crossSection") != "CIRCULAR" {
-            fr.notes.push(format!(
-                "{} cross section imported as circular",
-                Self::text(f, "crossSection").to_lowercase()
-            ));
-        }
-        let (size, size_expr) = self.quantity(f, "radius", Quantity::Length)?;
+        // A conic or curvature section keeps its radius apart from the circular one's, and a
+        // fillet by width its width.
+        let section = Self::text(f, "crossSection");
+        let control = match section.as_str() {
+            "CONIC" => FilletControl::Conic,
+            "CURVATURE" => FilletControl::Curvature,
+            _ => FilletControl::Distance,
+        };
+        let by_width = Self::text(f, "blendControlType") == "WIDTH";
+        let (size, size_expr) = self.quantity(
+            f,
+            if by_width {
+                "width"
+            } else if control == FilletControl::Distance {
+                "radius"
+            } else {
+                "nonCircularRadius"
+            },
+            Quantity::Length,
+        )?;
+        let number = |id: &str| {
+            eval_expr(&Self::expr(f, id), Quantity::Count, &self.vars).filter(|v| *v > 0.0)
+        };
         let x = FilletFeature {
             entities,
             size,
             size_expr,
+            measurement: if by_width {
+                FilletMeasurement::Width
+            } else {
+                FilletMeasurement::Radius
+            },
+            control,
+            rho: number("rho").filter(|r| *r < 1.0).unwrap_or(0.5),
+            magnitude: number("magnitude").filter(|m| *m <= 1.0).unwrap_or(0.5),
             tangent_propagation: Self::flag(f, "tangentPropagation"),
             allow_overflow: param(f, "allowEdgeOverflow")
                 .and_then(|p| p["value"].as_bool())
                 .unwrap_or(true),
             ..FilletFeature::default()
         };
-        self.add(f, fid, "Fillet", FeatureKind::Fillet(x), fr)
+        self.add(f, fid, "Fillet", FeatureKind::Fillet(x.clone()), fr)?;
+        // cadrs builds conic and curvature sections on straight edges between flat faces:
+        // elsewhere the same fillet with a circular section, said so.
+        let id = self.feature_id(fid);
+        if control != FilletControl::Distance && self.rebuild_error(id).is_some() {
+            let circular = FilletFeature {
+                control: FilletControl::Distance,
+                ..x
+            };
+            self.s.run(&cadrs_core::commands::SetFeature {
+                element: self.el,
+                feature: id,
+                kind: FeatureKind::Fillet(circular),
+                label: "Fillet".into(),
+            })?;
+            self.parts();
+            fr.notes.retain(|n| !n.starts_with("rebuild error"));
+            fr.notes.push(format!(
+                "{} cross section imported as circular",
+                section.to_lowercase()
+            ));
+            if let Some(e) = self.rebuild_error(id) {
+                fr.notes.push(format!("rebuild error: {e}"));
+            }
+            fr.outcome = Outcome::Partial;
+        }
+        Ok(())
     }
 
     pub(crate) fn chamfer(
@@ -615,8 +813,11 @@ impl PartStudio<'_> {
         let mut lost = 0;
         for p in refs::picks(param(f, "entities")) {
             match p {
-                Pick::WholeSketch(s) => match self.features.get(&s) {
-                    Some(id) => x.sketches.push(*id),
+                Pick::WholeSketch(s, outer) => match self.features.get(&s) {
+                    Some(id) => match self.outer_regions(*id, outer) {
+                        Some(rs) => x.regions.extend(rs),
+                        None => x.sketches.push(*id),
+                    },
                     None => lost += 1,
                 },
                 Pick::Query(q) => {
@@ -1089,17 +1290,34 @@ impl PartStudio<'_> {
             x.merge_scope = self.parts_param(f, "booleanScope", &mut lost);
             x.merge_all = Self::flag(f, "defaultScope");
         }
-        self.add(
-            f,
-            fid,
-            if circular {
-                "Circular pattern"
-            } else {
-                "Linear pattern"
-            },
-            FeatureKind::Pattern(x),
-            fr,
-        )
+        // Along an edge: which way the edge runs is Onshape's to choose and isn't in the
+        // document, so the other way is tried too.
+        let other = (!circular
+            && !x.first.centered
+            && matches!(x.first.direction, Some(DirectionRef::Edge(_))))
+        .then(|| {
+            let mut o = x.clone();
+            o.first.flip = !o.first.flip;
+            o
+        });
+        let label = if circular {
+            "Circular pattern"
+        } else {
+            "Linear pattern"
+        };
+        let moved: Vec<_> = x.parts.iter().chain(&x.merge_scope).copied().collect();
+        let as_read = x.clone();
+        self.add(f, fid, label, FeatureKind::Pattern(x), fr)?;
+        if let Some(other) = other {
+            self.settle(
+                fid,
+                FeatureKind::Pattern(as_read),
+                FeatureKind::Pattern(other),
+                moved,
+                label,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -1121,6 +1339,70 @@ impl PartStudio<'_> {
                 sketch: map.feature,
                 curve: *c,
             });
+        }
+        // A sketch region bounded by one circle: the circle (its centre is the region's).
+        if q.get("queryType").and_then(Q::as_str) == Some("IMPRINT")
+            && q.get("entityType").and_then(Q::as_str) == Some("FACE")
+            && let [region] = self.region_of(q).as_slice()
+            && let [curve] = region.curves.as_slice()
+            && self
+                .s
+                .doc
+                .element(self.el)
+                .and_then(|e| e.feature(region.sketch))
+                .and_then(|f| f.sketch())
+                .and_then(|s| s.geometry.curves.get(*curve))
+                .is_some_and(|c| matches!(c.kind, cadrs_sketch::CurveKind::Circle { .. }))
+        {
+            return Some(ConnectorOrigin::SketchCurve {
+                sketch: region.sketch,
+                curve: *curve,
+            });
+        }
+        // Any other sketch region: the region (its centre is where Onshape's connector is).
+        if q.get("queryType").and_then(Q::as_str) == Some("IMPRINT")
+            && q.get("entityType").and_then(Q::as_str) == Some("FACE")
+            && let [region] = self.region_of(q).as_slice()
+        {
+            return Some(ConnectorOrigin::SketchRegion {
+                sketch: region.sketch,
+                seed: region.seed,
+            });
+        }
+        // A region bounded by the edges of a face the sketch lies on: that face, which is the
+        // sketch's region in Onshape (a point of it in the sketch says which).
+        if q.get("queryType").and_then(Q::as_str) == Some("IMPRINT")
+            && q.get("entityType").and_then(Q::as_str) == Some("FACE")
+            && let Some(sketch) = q
+                .get("operationId")
+                .and_then(Q::as_str)
+                .and_then(|o| self.sketches.get(op_feature(o)))
+                .map(|(map, _)| map.feature)
+            && let Some(frame) = self
+                .s
+                .doc
+                .element(self.el)
+                .and_then(|e| e.feature(sketch))
+                .and_then(|f| f.sketch())
+                .and_then(|s| s.plane)
+                .map(|p| p.frame())
+        {
+            let mut notes = Vec::new();
+            match self.face_region(q, &mut notes) {
+                Some(crate::import::FaceOrRegion::Face(face)) => {
+                    return Some(ConnectorOrigin::SketchRegion {
+                        sketch,
+                        seed: frame.to_sketch(face.seed),
+                    });
+                }
+                Some(crate::import::FaceOrRegion::Region(r)) => {
+                    return Some(ConnectorOrigin::SketchRegion {
+                        sketch: r.sketch,
+                        seed: r.seed,
+                    });
+                }
+                None => {}
+            }
         }
         let parts = self.parts();
         let model = self.model(&parts);
@@ -1221,6 +1503,27 @@ impl PartStudio<'_> {
             "MINUS_Y" => 3,
             _ => 0,
         };
+        // An axis along an edge runs the way Onshape has the edge (its start to its end), cadrs's
+        // the way its own edge happens to: where Onshape's model says they differ, the
+        // connector is turned to Onshape's (Z reversed is its flip; X reversed a half turn).
+        let primary = x
+            .primary_axis
+            .is_some_and(|o| self.edge_against_onshape(fid, &o) == Some(true));
+        let secondary = x
+            .secondary_axis
+            .is_some_and(|o| self.edge_against_onshape(fid, &o) == Some(true));
+        if primary {
+            x.flip_primary = !x.flip_primary;
+        }
+        if secondary {
+            x.reorient = (x.reorient + 2) % 4;
+        }
+        if std::env::var_os("CADRS_ONSHAPE_DEBUG").is_some() && (primary || secondary) {
+            eprintln!(
+                "CONNECTOR {}: axis edges against Onshape's: primary {primary}, secondary {secondary}",
+                f["name"]
+            );
+        }
         x.move_on = Self::flag(f, "transform");
         if x.move_on {
             for (i, id) in ["translationX", "translationY", "translationZ"]
@@ -1244,6 +1547,17 @@ impl PartStudio<'_> {
         if inferred {
             x.at = self.connector_param(f, "secondaryOriginQuery");
         }
+        // On a sketch point alone, Onshape's connector has the Part Studio's axes (cadrs's
+        // implicit one has the sketch's): the origin's axes, at the point. (piboxv7's Mate
+        // connector 4, on a point of a sketch on Front: the screws Transform 12 moves onto it
+        // stand up.)
+        if let ConnectorOrigin::SketchPoint { .. } = origin
+            && !inferred
+            && !x.realign
+        {
+            x.origin = Some(ConnectorOrigin::Origin);
+            x.at = Some(origin);
+        }
         if Self::text(f, "entityInferenceType") == "POINT"
             && x.at.is_none()
             && !matches!(
@@ -1255,6 +1569,26 @@ impl PartStudio<'_> {
                 "placed at cadrs's implicit point of the entity (Onshape picked a point on it)"
                     .into(),
             );
+        }
+        // (Its frame, to compare with Onshape's `evMateConnector`.)
+        if std::env::var_os("CADRS_ONSHAPE_DEBUG").is_some() {
+            let parts = self.parts();
+            let features = self
+                .s
+                .doc
+                .element(self.el)
+                .map(|e| e.features().to_vec())
+                .unwrap_or_default();
+            match x.frame(&features, &parts) {
+                Ok(c) => eprintln!(
+                    "CONNECTOR {} frame at {:.3?} x {:.3?} z {:.3?}",
+                    f["name"],
+                    c.origin,
+                    c.u,
+                    c.normal()
+                ),
+                Err(e) => eprintln!("CONNECTOR {} no frame: {e}", f["name"]),
+            }
         }
         self.add(f, fid, "Mate connector", FeatureKind::MateConnector(x), fr)
     }
@@ -1433,6 +1767,8 @@ impl PartStudio<'_> {
             ConnectorOrigin::SketchCurve { sketch, curve } => {
                 PlaneEntity::SketchCurve { sketch, curve }
             }
+            // (A plane has no sketch region entity.)
+            ConnectorOrigin::SketchRegion { .. } => return None,
         })
     }
 
@@ -1559,7 +1895,7 @@ impl PartStudio<'_> {
             let mut profile = None;
             for p in refs::picks(param(item, "sheetProfileEntities")) {
                 match p {
-                    Pick::WholeSketch(s) => {
+                    Pick::WholeSketch(s, _) => {
                         profile = self.features.get(&s).map(|id| LoftProfile::Sketch(*id))
                     }
                     Pick::Query(q) => {
@@ -1824,11 +2160,20 @@ impl PartStudio<'_> {
                 (x.distance, x.distance_expr) = self.quantity(f, "distance", Quantity::Length)?;
             }
             TransformType::TranslateByLine => {
-                x.line = Some(
-                    self.direction_param(f, "transformLine")
-                        .or_else(|| self.direction_param(f, "transformAxis"))
-                        .ok_or_else(|| missing("line"))?,
-                );
+                let line = self
+                    .direction_param(f, "transformLine")
+                    .or_else(|| self.direction_param(f, "transformAxis"));
+                x.line = Some(match line {
+                    Some(line) => line,
+                    None => {
+                        let (line, flip) = self
+                            .solve_translation_line(&x)
+                            .ok_or_else(|| missing("line"))?;
+                        x.flip = flip;
+                        fr.notes.push("its line is an imported entity Onshape names by its own tag: an edge that carries the parts to where Onshape's final model has them".into());
+                        line
+                    }
+                });
             }
             TransformType::MateConnectors => {
                 x.from = Some(
@@ -1871,12 +2216,34 @@ impl PartStudio<'_> {
             }
             TransformType::CopyInPlace => {}
         }
-        self.add(f, fid, "Transform", FeatureKind::Transform(x), fr)
+        // A rotation about an edge or a face's axis turns about its direction, which is
+        // Onshape's to choose and isn't in the document: the other way round is tried too.
+        let other = (t == TransformType::Rotate
+            && matches!(x.axis, Some(AxisRef::Edge(_) | AxisRef::Face(_))))
+        .then(|| TransformFeature {
+            flip: !x.flip,
+            ..x.clone()
+        });
+        let as_read = x.clone();
+        self.add(f, fid, "Transform", FeatureKind::Transform(x), fr)?;
+        if let Some(other) = other {
+            self.settle_rotation(fid, as_read, other)?;
+        }
+        Ok(())
     }
 }
 
 /// A reference parameter's `namespace`: `d<doc>::v<version>::e<element>::m<microversion>`, or
 /// `e<element>::m<microversion>` within this document. Returns (document, element).
+/// The namespace a Derived feature names its source Part Studio with: its `partStudio`
+/// parameter's, or, as documents from before that parameter say it, its `buildFunction`'s.
+pub(crate) fn derived_namespace(f: &Value) -> Option<&str> {
+    ["partStudio", "buildFunction"].into_iter().find_map(|id| {
+        let ns = param(f, id)?["namespace"].as_str()?;
+        namespace_ref(ns).1.is_some().then_some(ns)
+    })
+}
+
 pub(crate) fn namespace_ref(ns: &str) -> (Option<String>, Option<String>) {
     let mut doc = None;
     let mut el = None;
@@ -2024,15 +2391,15 @@ impl PartStudio<'_> {
         fid: &str,
         fr: &mut FeatureReport,
     ) -> Result<(), CommandError> {
-        let p = param(f, "partStudio")
+        let ns = derived_namespace(f)
             .ok_or_else(|| CommandError::Invalid("no Part Studio reference".into()))?;
-        let (doc, el) = namespace_ref(p["namespace"].as_str().unwrap_or_default());
+        let null = Value::Null;
+        let p = param(f, "partStudio").unwrap_or(&null);
+        let (doc, el) = namespace_ref(ns);
         let el = el.ok_or_else(|| CommandError::Invalid("no Part Studio reference".into()))?;
         let src_doc = doc.clone().unwrap_or_else(|| self.doc_id().to_string());
         // Another document's: at the version Onshape pins, when that document's import has it.
-        let version = p["namespace"]
-            .as_str()
-            .unwrap_or_default()
+        let version = ns
             .split("::")
             .find_map(|s| s.strip_prefix('v'))
             .map(String::from);
@@ -2196,7 +2563,47 @@ impl PartStudio<'_> {
         use cadrs_core::applied::{HoleFeature, HolePoint};
         use cadrs_core::hole::{HoleEnd, HoleSpec, HoleStart, HoleStyle, HoleType, Length};
         let mut x = HoleFeature::default();
-        let mut lost = 0;
+        let mut lost: usize = 0;
+        // Holes at mate connectors (the Hole's own, its sub-features, or others'): each is
+        // drilled along its connector's −Z, as in Onshape.
+        let subs: HashMap<String, Value> = f["subFeatures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| Some((s["featureId"].as_str()?.to_string(), s.clone())))
+            .collect();
+        let at_connectors: Vec<String> = param(f, "locations")
+            .and_then(|p| p["queries"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|q| {
+                let qs = q["queryString"].as_str()?;
+                if !qs.contains("BodyType.MATE_CONNECTOR") {
+                    return None;
+                }
+                let i = qs.find("id + \"")?;
+                qs[i + 6..].split('"').next().map(String::from)
+            })
+            .collect();
+        for c in &at_connectors {
+            if !self.features.contains_key(c)
+                && let Some(sub) = subs.get(c).cloned()
+            {
+                let mut sr = FeatureReport {
+                    name: sub["name"].as_str().unwrap_or_default().into(),
+                    kind: "mateConnector".into(),
+                    outcome: Outcome::Full,
+                    notes: Vec::new(),
+                };
+                if let Err(e) = self.mate_connector(&sub, c, &mut sr) {
+                    fr.notes
+                        .push(format!("its mate connector could not be imported: {e}"));
+                }
+            }
+            if let Some(id) = self.features.get(c) {
+                x.connectors.push(ConnectorRef::Feature(*id));
+            }
+        }
         for p in refs::picks(param(f, "locations")) {
             let Pick::Query(q) = p else {
                 lost += 1;
@@ -2221,7 +2628,9 @@ impl PartStudio<'_> {
                 None => lost += 1,
             }
         }
-        if x.points.is_empty() {
+        // (The connectors' picks are no sketch points.)
+        lost = lost.saturating_sub(x.connectors.len());
+        if x.points.is_empty() && x.connectors.is_empty() {
             return Err(CommandError::Invalid(
                 "its locations could not be translated".into(),
             ));
@@ -2262,6 +2671,7 @@ impl PartStudio<'_> {
                 .filter_map(|v| v.trim().parse().ok())
                 .collect();
             if nums.len() == 3
+                && x.connectors.is_empty()
                 && !normals
                     .iter()
                     .any(|n| (n[0] * nums[0] + n[1] * nums[1] + n[2] * nums[2]).abs() > 1.0 - 1e-6)
@@ -2312,10 +2722,36 @@ impl PartStudio<'_> {
                 HoleEnd::Blind
             }
         };
-        spec.start = if Self::text(f, "startStyle") == "SKETCH" {
-            HoleStart::SketchPlane
-        } else {
-            HoleStart::Part
+        spec.start = match Self::text(f, "startStyle").as_str() {
+            "SKETCH" => HoleStart::SketchPlane,
+            // From a picked plane or flat face.
+            "PLANE" => {
+                let pick = refs::picks(param(f, "startBoundEntity")).into_iter().next();
+                // A region of a sketch: that sketch's plane.
+                let on_sketch = matches!(&pick, Some(Pick::Query(q))
+                if q.get("queryType").and_then(Q::as_str) == Some("IMPRINT")
+                    && q.get("operationId").and_then(Q::as_str).is_some_and(|o| {
+                        self.sketches.contains_key(op_feature(o))
+                    }));
+                x.start_plane = pick.and_then(|p| match self.plane_ref(&p) {
+                    Some(plane) => Some(MirrorPlane::Plane(plane)),
+                    None => match p {
+                        Pick::Query(q) => self.face_of(&q).map(MirrorPlane::Face),
+                        _ => None,
+                    },
+                });
+                if on_sketch && !x.points.is_empty() {
+                    x.start_plane = None;
+                    HoleStart::SketchPlane
+                } else if x.start_plane.is_some() {
+                    HoleStart::SelectedPlane
+                } else {
+                    fr.notes
+                        .push("its start plane was not translated: from the part".into());
+                    HoleStart::Part
+                }
+            }
+            _ => HoleStart::Part,
         };
         // The fastener a tapped or clearance hole is for, where cadrs' tables have it.
         match hole_thread(param(f, "standardTappedOrClearance").map(|p| &p["value"])) {
@@ -2466,6 +2902,68 @@ pub(crate) fn cadrs_instance(
     }
 }
 
+/// The parts here a `COPY` by a Derived feature (one of `derived`) of bodies of its source
+/// picks: those bodies found in the source (through its own Derived features too), under
+/// their derived ids.
+fn derived_bodies_in(
+    q: &Q,
+    derived: &crate::eval::DerivedSources,
+    parts: &[cadrs_core::parts::Part],
+) -> Option<Vec<PartId>> {
+    use cadrs_core::derived::{derived_part, legacy_part_id, part_id};
+    let op = q.get("operationId")?.as_str()?;
+    let feature = op_feature(op);
+    let (fid, lazy) = derived.get(feature)?;
+    // The source's query whole (`<derived feature>.merge.<op>`), or a copy by the Derived
+    // feature of what its `derivedFrom` picks there.
+    let whole = format!("{feature}.merge.");
+    let inner: Vec<Q> = if op.starts_with(&whole) {
+        vec![crate::eval::strip_prefix(q, &whole)]
+    } else if q.get("queryType")?.as_str()? == "COPY" {
+        let from = q.get("derivedFrom")?;
+        let from: Vec<&Q> = match from {
+            Q::Array(a) => a.iter().collect(),
+            v => vec![v],
+        };
+        let prefix = from.iter().find_map(|d| crate::eval::source_prefix(d))?;
+        from.iter()
+            .map(|d| crate::eval::strip_prefix(d, &prefix))
+            .collect()
+    } else {
+        return None;
+    };
+    let ctx = lazy.get()?;
+    let mut out = Vec::new();
+    for d in inner {
+        let found = derived_bodies_in(&d, &ctx.derived, &ctx.parts)
+            .unwrap_or_else(|| body_parts_in(&d, &ctx.features, &ctx.parts, &ctx.studio));
+        if std::env::var_os("CADRS_ONSHAPE_DEBUG_BODIES").is_some() {
+            eprintln!(
+                "  IN SOURCE {:?} {:?} instance {:?}: {:?} of {} parts, {} derived",
+                d.get("queryType"),
+                d.get("operationId"),
+                d.get("instanceName"),
+                found,
+                ctx.parts.len(),
+                ctx.derived.len()
+            );
+        }
+        for src in found {
+            let here = [
+                derived_part(*fid, src, 0),
+                part_id(*fid, src),
+                legacy_part_id(*fid, src),
+            ];
+            if let Some(p) = parts.iter().find(|p| here.contains(&p.id))
+                && !out.contains(&p.id)
+            {
+                out.push(p.id);
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 fn body_parts_in(
     q: &Q,
     features: &std::collections::HashMap<String, FeatureId>,
@@ -2592,6 +3090,85 @@ fn body_parts_in(
 }
 
 impl PartStudio<'_> {
+    /// A Transform along a line cadrs can't name (an edge of an imported file, by Onshape's own
+    /// tag): the move is read off Onshape's final model (the same shift takes most of the moved
+    /// parts onto a body of theirs there), and the line is a straight edge of a moved part with
+    /// that vector. The edge, and whether it runs the other way.
+    fn solve_translation_line(&mut self, x: &TransformFeature) -> Option<(DirectionRef, bool)> {
+        let parts = self.parts();
+        let details = self.raw_json("bodydetails.json")?;
+        let mm = crate::import::point_mm;
+        let boxes = |vs: &[[f64; 3]]| {
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for v in vs {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(v[i]);
+                    hi[i] = hi[i].max(v[i]);
+                }
+            }
+            (vs.len(), lo, hi)
+        };
+        let targets: Vec<(usize, [f64; 3], [f64; 3])> = details["bodies"]
+            .as_array()?
+            .iter()
+            .map(|b| {
+                let vs: Vec<[f64; 3]> = b["vertices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| mm(&v["point"]))
+                    .collect();
+                boxes(&vs)
+            })
+            .filter(|t| t.0 > 0)
+            .collect();
+        let moved: Vec<&cadrs_core::parts::Part> =
+            parts.iter().filter(|p| x.parts.contains(&p.id)).collect();
+        // Each moved part votes for the shifts that take it onto a body of its size.
+        let mut votes: HashMap<[i64; 3], usize> = HashMap::new();
+        for p in &moved {
+            let vs: Vec<[f64; 3]> = p.solid.vertices.iter().map(|v| v.point).collect();
+            let (n, lo, hi) = boxes(&vs);
+            let mut seen = std::collections::HashSet::new();
+            for t in targets.iter().filter(|t| t.0 == n) {
+                if (0..3).any(|i| ((t.2[i] - t.1[i]) - (hi[i] - lo[i])).abs() > 1e-3) {
+                    continue;
+                }
+                let key = [0, 1, 2].map(|i| ((t.1[i] - lo[i]) * 1e3).round() as i64);
+                if seen.insert(key) {
+                    *votes.entry(key).or_default() += 1;
+                }
+            }
+        }
+        let (key, n) = votes.into_iter().max_by_key(|(k, n)| (*n, *k))?;
+        if n * 2 < moved.len() || key == [0; 3] {
+            return None;
+        }
+        let v = key.map(|k| k as f64 / 1e3);
+        for p in &moved {
+            for e in &p.solid.edges {
+                let (Some(a), Some(b)) = (e.points.first(), e.points.last()) else {
+                    continue;
+                };
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let fits = |s: f64| (0..3).all(|i| (d[i] * s - v[i]).abs() < 1.5e-3);
+                let straight = e.points.len() == 2;
+                if straight && (fits(1.0) || fits(-1.0)) {
+                    let seed = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+                    return Some((
+                        DirectionRef::Edge(cadrs_core::document::EdgeRef {
+                            part: p.id,
+                            edge: e.name,
+                            seed,
+                        }),
+                        !fits(1.0),
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     /// A Transform by mate connectors whose base connector cadrs couldn't place (it is on an
     /// entity of an imported file, named by Onshape's own tag): the vertex and flat face of the
     /// moved part it must be on, found as the ones whose connector carries the part onto where
@@ -2784,9 +3361,112 @@ impl PartStudio<'_> {
 }
 
 impl PartStudio<'_> {
+    /// Onshape's model at feature `fid`: its bodies as they were just before it, if that was
+    /// scraped (`rollback/bodydetails-<n>.json`, n the feature's place in the list), then the
+    /// final model's (`bodydetails.json`, `bodydetails-extra.json` for sheet bodies).
+    fn bodies_at(&self, fid: &str) -> Vec<Value> {
+        let mut bodies: Vec<Value> = Vec::new();
+        let then = self
+            .raw_json("features.json")
+            .and_then(|all| {
+                all["features"].as_array()?.iter().position(|x| {
+                    let m = if x["message"].is_object() {
+                        &x["message"]
+                    } else {
+                        x
+                    };
+                    m["featureId"].as_str() == Some(fid)
+                })
+            })
+            .and_then(|at| {
+                crate::raw::read_json(
+                    &self
+                        .raw
+                        .dir
+                        .join("rollback")
+                        .join(format!("bodydetails-{at:02}.json")),
+                )
+            });
+        if let Some(d) = then {
+            bodies.extend(d["bodies"].as_array().into_iter().flatten().cloned());
+        }
+        for file in ["bodydetails.json", "bodydetails-extra.json"] {
+            if let Some(d) = self.raw_json(file) {
+                bodies.extend(d["bodies"].as_array().into_iter().flatten().cloned());
+            }
+        }
+        bodies
+    }
+
+    /// Whether the straight model edge `o` runs against Onshape's edge between the same two
+    /// points (its `startPoint` to its `endPoint`, the direction an axis along it takes) in
+    /// Onshape's model at feature `fid`. `None` when `o` is no straight edge, or Onshape's
+    /// model has no edge there (or two that disagree).
+    fn edge_against_onshape(&mut self, fid: &str, o: &ConnectorOrigin) -> Option<bool> {
+        let ConnectorOrigin::Edge(e) = o else {
+            return None;
+        };
+        let parts = self.parts();
+        let (part, i) = cadrs_core::mate::find_edge(&parts, e)?;
+        let edge = &part.solid.edges[i];
+        if edge.circle.is_some() {
+            return None;
+        }
+        let (a, b) = (*edge.points.first()?, *edge.points.last()?);
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len = dot(d, d).sqrt();
+        // (Straight: every point of it on the chord.)
+        let straight = edge.points.iter().all(|p| {
+            let q = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+            let t = dot(q, d) / (len * len);
+            (0..3).all(|k| (q[k] - t * d[k]).abs() < 1e-6)
+        });
+        if len < 1e-6 || !straight {
+            return None;
+        }
+        let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-4);
+        let mm = crate::import::point_mm;
+        let mut found: Option<bool> = None;
+        for body in self.bodies_at(fid) {
+            for oe in body["edges"].as_array().into_iter().flatten() {
+                let g = &oe["geometry"];
+                let (Some(s), Some(t)) = (mm(&g["startPoint"]), mm(&g["endPoint"])) else {
+                    continue;
+                };
+                let against = if near(s, a) && near(t, b) {
+                    false
+                } else if near(s, b) && near(t, a) {
+                    true
+                } else {
+                    continue;
+                };
+                // A straight one too (its middle on the chord).
+                if mm(&g["midPoint"]).is_none_or(|m| {
+                    !near(
+                        m,
+                        [
+                            (a[0] + b[0]) / 2.0,
+                            (a[1] + b[1]) / 2.0,
+                            (a[2] + b[2]) / 2.0,
+                        ],
+                    )
+                }) {
+                    continue;
+                }
+                if found.is_some_and(|f| f != against) {
+                    return None;
+                }
+                found = Some(against);
+            }
+        }
+        found
+    }
+
     /// A connector parameter's entity by Onshape's topology id for it (`features-geometry.json`)
-    /// and where Onshape's final model has that (`bodydetails.json`, and `bodydetails-extra.json`
-    /// for sheet bodies), in the owner part's body: for an entity cadrs can't name otherwise (an
+    /// and where Onshape's model has that (as it was at the feature, `rollback/bodydetails-<n>.json`,
+    /// else the final one, `bodydetails.json`, `bodydetails-extra.json` for sheet bodies, and the
+    /// owner part's own, `parts/bodydetails-<id>.json`), in the owner part's body: for an entity cadrs can't name otherwise (an
     /// imported file's, by Onshape's own tag). A vertex at that point; a flat face in that plane
     /// (through the connector's own vertex, if it has one).
     fn connector_by_geometry(&mut self, f: &Value, param_id: &str) -> Option<ConnectorOrigin> {
@@ -2850,9 +3530,24 @@ impl PartStudio<'_> {
         }
         let [id] = ids.try_into().ok()?;
         let owner = ids_of("ownerPart").into_iter().next();
-        let mut bodies: Vec<Value> = Vec::new();
-        for file in ["bodydetails.json", "bodydetails-extra.json"] {
-            if let Some(d) = self.raw_json(file) {
+        // Onshape's model as it was at this feature comes first: a later feature that moves
+        // or changes the body gives its entities new ids.
+        let mut bodies = self.bodies_at(fid);
+        // The owner part's own details, scraped where a Part Studio of very many bodies has
+        // its details cut short (`parts/bodydetails-<part id>.json`).
+        if let Some(o) = &owner
+            && !bodies.iter().any(|b| b["id"].as_str() == Some(o))
+        {
+            let name: String = o
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+            let file = self
+                .raw
+                .dir
+                .join("parts")
+                .join(format!("bodydetails-{name}.json"));
+            if let Some(d) = crate::raw::read_json(&file) {
                 bodies.extend(d["bodies"].as_array().into_iter().flatten().cloned());
             }
         }
@@ -2889,6 +3584,58 @@ impl PartStudio<'_> {
                 vertex: v.name,
                 point: v.point,
             }));
+        }
+        // An edge: the cadrs edge through its start, quarter, middle and end, of its length.
+        if let Some(e) = entity("edges", &id) {
+            let g = &e["geometry"];
+            let on: Vec<[f64; 3]> = ["startPoint", "quarterPoint", "midPoint", "endPoint"]
+                .iter()
+                .filter_map(|k| mm(&g[*k]))
+                .collect();
+            let length = g["length"].as_f64().map(|l| l * 1000.0);
+            if on.len() < 3 {
+                return None;
+            }
+            let mut best: Option<(f64, ConnectorOrigin)> = None;
+            for part in &parts {
+                for edge in &part.solid.edges {
+                    if edge.smooth || edge.points.len() < 2 {
+                        continue;
+                    }
+                    let along: f64 = edge
+                        .points
+                        .windows(2)
+                        .map(|w| {
+                            (0..3)
+                                .map(|i| (w[1][i] - w[0][i]).powi(2))
+                                .sum::<f64>()
+                                .sqrt()
+                        })
+                        .sum();
+                    // (A curve's points are chords: a little short of its length.)
+                    if length.is_some_and(|l| (along - l).abs() > 0.02 * l + 1e-3) {
+                        continue;
+                    }
+                    let off = on
+                        .iter()
+                        .map(|p| polyline_distance(&edge.points, *p))
+                        .fold(0.0, f64::max);
+                    if off > 0.05 + 0.002 * along {
+                        continue;
+                    }
+                    if best.as_ref().is_none_or(|(d, _)| off < *d) {
+                        best = Some((
+                            off,
+                            ConnectorOrigin::Edge(cadrs_core::document::EdgeRef {
+                                part: part.id,
+                                edge: edge.name,
+                                seed: edge.points[edge.points.len() / 2],
+                            }),
+                        ));
+                    }
+                }
+            }
+            return best.map(|(_, o)| o);
         }
         let face = entity("faces", &id)?;
         let s = &face["surface"];
@@ -2949,6 +3696,100 @@ impl PartStudio<'_> {
 }
 
 impl PartStudio<'_> {
+    /// Keeps the way round a rotation turns that puts more of the parts it moved or copied on
+    /// vertices of Onshape's finished model (`bodydetails.json`); as read where neither does.
+    fn settle_rotation(
+        &mut self,
+        fid: &str,
+        as_read: TransformFeature,
+        other: TransformFeature,
+    ) -> Result<(), CommandError> {
+        let moved = as_read.parts.clone();
+        self.settle(
+            fid,
+            FeatureKind::Transform(as_read),
+            FeatureKind::Transform(other),
+            moved,
+            "Transform",
+        )
+    }
+
+    /// Of two readings of a feature that differ in a sense Onshape chooses and its document
+    /// doesn't say (which way an edge runs), keeps the one that puts more of the feature's
+    /// parts and of `moved` on vertices of Onshape's finished model (`bodydetails.json`);
+    /// `as_read`, already added, where neither does.
+    fn settle(
+        &mut self,
+        fid: &str,
+        as_read: FeatureKind,
+        other: FeatureKind,
+        moved: Vec<cadrs_core::PartId>,
+        label: &str,
+    ) -> Result<(), CommandError> {
+        let details =
+            crate::raw::read_json(&self.raw.dir.join("bodydetails.json")).unwrap_or(Value::Null);
+        let finished: Vec<[f64; 3]> = details["bodies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|b| b["vertices"].as_array().into_iter().flatten())
+            .filter_map(|v| crate::import::point_mm(&v["point"]))
+            .collect();
+        if finished.is_empty() {
+            return Ok(());
+        }
+        let id = self.feature_id(fid);
+        let on_finished = |s: &mut Self| -> usize {
+            s.parts()
+                .iter()
+                .filter(|p| p.id.feature == id || moved.contains(&p.id))
+                .flat_map(|p| p.solid.vertices.iter().map(|v| v.point))
+                .filter(|p| {
+                    finished
+                        .iter()
+                        .any(|q| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-3))
+                })
+                .count()
+        };
+        let set = |s: &mut Self, kind: FeatureKind| {
+            s.s.run(&cadrs_core::commands::SetFeature {
+                element: s.el,
+                feature: id,
+                kind,
+                label: label.into(),
+            })
+        };
+        let before = on_finished(self);
+        set(self, other)?;
+        if on_finished(self) <= before {
+            set(self, as_read)?;
+            self.parts();
+        }
+        Ok(())
+    }
+}
+
+/// How far `p` is from a polyline (mm).
+fn polyline_distance(points: &[[f64; 3]], p: [f64; 3]) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    points
+        .windows(2)
+        .map(|w| {
+            let (d, r) = (sub(w[1], w[0]), sub(p, w[0]));
+            let len = dot(d, d);
+            let t = if len > 0.0 {
+                (dot(r, d) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let off = sub(r, [d[0] * t, d[1] * t, d[2] * t]);
+            dot(off, off).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+impl PartStudio<'_> {
     /// The mate connectors a parameter's queries pick: a Mate connector feature's
     /// (`<id>.mateConnectorOp`), or the copy a Transform made of one (`<id>.opPattern`).
     fn connector_entities(&self, f: &Value) -> Vec<ConnectorRef> {
@@ -2993,6 +3834,17 @@ impl PartStudio<'_> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A mate connector on an edge is matched to cadrs's edge by Onshape's points on it: the
+    /// distance is to the polyline's nearest segment, not to its nearest vertex.
+    #[test]
+    fn a_point_s_distance_from_a_polyline_is_to_its_segments() {
+        let line = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]];
+        assert!((polyline_distance(&line, [5.0, 0.0, 3.0]) - 3.0).abs() < 1e-12);
+        assert!((polyline_distance(&line, [12.0, 5.0, 0.0]) - 2.0).abs() < 1e-12);
+        assert!((polyline_distance(&line, [-3.0, 4.0, 0.0]) - 5.0).abs() < 1e-12);
+        assert!(polyline_distance(&line[..1], [1.0, 0.0, 0.0]).is_infinite());
+    }
 
     /// A tapped hole comes across tapped, with the thread cadrs' tables name; a clearance hole
     /// as one; a custom size, or a thread the tables lack, drilled (and the import says so).

@@ -16,11 +16,13 @@ pub mod applied_dialog;
 pub mod areas;
 pub mod assembly;
 pub mod awake;
+pub mod bench;
 pub mod boolean;
 pub mod camera;
 pub mod change_preview;
 pub mod collab;
 pub mod composite_ui;
+pub mod compute;
 pub mod config_table;
 pub mod configuration_ui;
 pub mod crash;
@@ -55,6 +57,7 @@ pub mod frame_stats;
 pub mod frame_ui;
 pub mod gallery;
 pub mod gear_ui;
+pub mod gestures;
 pub mod github;
 pub mod ground_grid;
 pub mod help;
@@ -91,14 +94,18 @@ pub mod mcp_button;
 pub mod mcp_config;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_machine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp_vars;
 pub mod measure;
 pub mod move_document;
 pub mod native_document;
 pub mod network;
 pub mod node_view;
 pub mod notifications;
+pub mod part_batches;
 pub mod part_folders;
 pub mod part_shading;
+pub mod part_tree;
 pub mod parts;
 pub mod parts_list;
 pub mod pattern;
@@ -113,11 +120,12 @@ pub mod rebuild_rows;
 pub mod reference_manager;
 pub mod region_select;
 pub mod rename_key;
-pub mod render_ui;
+pub mod render_area;
 pub mod repair;
 pub mod replace_reference;
 pub mod revolve;
 pub mod revolve_dialog;
+pub mod rib_ui;
 pub mod scale_ui;
 pub mod script;
 pub mod search_tools;
@@ -131,7 +139,7 @@ pub mod sheetmetal_tools_ui;
 pub mod sheetmetal_ui;
 pub mod shortcuts;
 pub mod side_panel;
-pub mod simulation_ui;
+pub mod simulation_area;
 pub mod sketch;
 pub mod sketch_constrain;
 pub mod sketch_diagnostics;
@@ -164,7 +172,7 @@ pub mod top_bar;
 pub mod transform_ui;
 pub mod units_dialog;
 pub mod update;
-pub mod variable_studio_ui;
+pub mod variable_studio_area;
 pub mod variables_ui;
 pub mod view_cube;
 pub mod view_options;
@@ -620,6 +628,18 @@ impl ActiveDocument {
         r
     }
 
+    /// Joins the last undo step into step `onto` before it ([`History::join_last`]): what
+    /// followed from an edit elsewhere (a drawing updated after a driving dimension) undoes
+    /// with it.
+    pub fn join_last(&mut self, onto: u64) -> bool {
+        if !self.history.join_last(onto) {
+            return false;
+        }
+        // The tab to go back to is the earlier step's.
+        self.undo_active.pop();
+        true
+    }
+
     /// Regenerates in the background the sketches the command just applied left
     /// ([`Regenerating`]), unless that takes no time at all.
     fn regenerate_left(&mut self, recorded: bool) {
@@ -1040,6 +1060,7 @@ impl Plugin for CadrsAppPlugin {
                 github::GitHubPlugin,
                 notifications::NotificationsPlugin,
                 network::NetworkPlugin,
+                compute::ComputePlugin,
                 identity::IdentityPlugin,
                 app_menu::AppMenuPlugin,
                 crash::CrashPlugin,
@@ -1124,6 +1145,7 @@ impl Plugin for CadrsAppPlugin {
                 tab_preview::TabPreviewPlugin,
                 analysis::AnalysisPlugin,
                 preferences_ui::PreferencesPlugin,
+                gestures::GesturesPlugin,
                 manipulator::ManipulatorPlugin,
             ))
             .add_plugins((
@@ -1132,11 +1154,8 @@ impl Plugin for CadrsAppPlugin {
                 hide_key::HideKeyPlugin,
                 rename_key::RenameKeyPlugin,
                 tool_demo::ToolDemoPlugin,
-                variable_studio_ui::VariableStudioUiPlugin,
                 scale_ui::ScalePlugin,
                 threads_ui::ThreadsPlugin,
-                simulation_ui::SimulationPlugin,
-                render_ui::RenderUiPlugin,
                 export_image::ExportImagePlugin,
                 machine_form::MachineFormPlugin,
             ))

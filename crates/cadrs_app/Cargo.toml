@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+bytemuck = { workspace = true, features = ["derive"] }
 cadrs_fs.workspace = true
 blake3.workspace = true
 resvg.workspace = true
@@ -20,8 +21,6 @@ image.workspace = true
 cadrs_drawing.workspace = true
 cadrs_kernel.workspace = true
 cadrs_pcb.workspace = true
-cadrs_fea.workspace = true
-cadrs_render.workspace = true
 nalgebra.workspace = true
 uuid.workspace = true
 serde.workspace = true
@@ -53,6 +52,7 @@ wasm-bindgen.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cadrs_cadir.workspace = true
 cadrs_solidworks.workspace = true
+cadrs_freecad.workspace = true
 cadrs_mcp.workspace = true
 # Updates from GitHub releases (`update`).
 ureq.workspace = true
@@ -61,6 +61,9 @@ tar.workspace = true
 [dev-dependencies]
 # The network button's icons exist (`network`).
 cadrs_icons.workspace = true
+# The batches' shaders are checked as WGSL (`part_batches`): the version wgpu is built with
+# (the workspace's `wgpu`, which is Bevy's; move the two together).
+naga = { version = "30", default-features = false, features = ["wgsl-in"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client.workspace = true

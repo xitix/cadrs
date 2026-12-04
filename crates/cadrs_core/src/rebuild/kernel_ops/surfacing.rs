@@ -30,6 +30,28 @@ fn unit(a: Vec3) -> Vec3 {
 }
 
 /// `v` made square to the unit `axis` (and unit), else a direction square to it.
+/// The centre of sketch `sketch`'s drawn curves' bounding box (construction left out), in
+/// model space.
+fn profile_centre(before: &[Feature], sketch: FeatureId) -> Option<Vec3> {
+    let (g, frame) = super::advanced::sketch_of(before, sketch)?;
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for (c, curve) in g.curves.iter() {
+        if curve.construction {
+            continue;
+        }
+        for q in cadrs_sketch::hit::curve_polyline(g, c) {
+            let w = frame.to_world(q);
+            for k in 0..3 {
+                lo[k] = lo[k].min(w[k]);
+                hi[k] = hi[k].max(w[k]);
+            }
+        }
+    }
+    lo[0]
+        .is_finite()
+        .then(|| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
+}
+
 fn square_to(v: Vec3, axis: Vec3) -> Vec3 {
     for c in [v, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
         let w = sub(c, scale(axis, dot(c, axis)));
@@ -297,12 +319,31 @@ impl Rebuilder {
                     x.radius
                 };
                 let (turns, h) = x.turns_and_height(x.height);
+                let (mut origin, mut radius, mut x_ref) =
+                    (origin, radius, square_to([1.0, 0.0, 0.0], d));
+                if let crate::surfacing::HelixStart::ProfileCentre(sketch) = x.start {
+                    let c = profile_centre(before, sketch)
+                        .ok_or("The helix's profile sketch no longer exists")?;
+                    let rel = sub(c, origin);
+                    let along = dot(rel, d);
+                    let radial = sub(rel, scale(d, along));
+                    radius = norm(radial);
+                    if radius <= 1e-9 {
+                        return Err("The profile's centre lies on the helix's axis".into());
+                    }
+                    origin = [0, 1, 2].map(|i| origin[i] + d[i] * along);
+                    x_ref = unit(radial);
+                }
+                let r1 = radius + h * x.taper.to_radians().tan();
+                if r1 <= 1e-9 {
+                    return Err("The helix's taper takes its radius to zero".into());
+                }
                 Ok(HelixGeom {
                     origin,
                     axis: d,
-                    x: square_to([1.0, 0.0, 0.0], d),
+                    x: x_ref,
                     r0: radius,
-                    r1: radius,
+                    r1,
                     height: h,
                     turns,
                     start_angle,
@@ -589,9 +630,43 @@ impl Rebuilder {
                 let mut all = bodies.clone();
                 all.push(tool.0);
                 if let Ok(sewn) = self.kernel.sew_solid(&all, 1e-3) {
-                    let solid = self
+                    let mut solid = self
                         .name_new(state, op, &sewn)
                         .map_err(|e| format!("Fill failed: {e}"))?;
+                    // The faces sewn keep their names from before as aliases (sewing keeps them
+                    // in the inputs' order), so what refers to a face of the surfaces filled
+                    // still finds it; their own names stay this fill's.
+                    let inputs: Vec<&cadrs_kernel::BodyNames> = scope
+                        .iter()
+                        .filter_map(|p| state.part(*p))
+                        .filter(|p| p.body.is_some())
+                        .map(|p| &*p.names)
+                        .chain([&tool.1])
+                        .collect();
+                    let before: Vec<cadrs_kernel::naming::FaceName> = inputs
+                        .iter()
+                        .flat_map(|n| n.faces.iter().copied())
+                        .collect();
+                    if before.len() == solid.1.faces.len() {
+                        let add = |names: &mut cadrs_kernel::BodyNames, old, new| {
+                            if old != new
+                                && !names.faces.contains(&old)
+                                && !names.aliases.iter().any(|(a, _)| *a == old)
+                            {
+                                names.aliases.push((old, new));
+                            }
+                        };
+                        for (i, old) in before.iter().enumerate() {
+                            let new = solid.1.faces[i];
+                            add(&mut solid.1, *old, new);
+                        }
+                        for (a, p) in inputs.iter().flat_map(|n| n.aliases.iter()) {
+                            if let Some(i) = before.iter().position(|n| n == p) {
+                                let new = solid.1.faces[i];
+                                add(&mut solid.1, *a, new);
+                            }
+                        }
+                    }
                     self.kernel.release(tool.0);
                     let merge = Merge {
                         op: BooleanOp::New,
@@ -605,6 +680,20 @@ impl Rebuilder {
                     let mut next = (*o.state).clone();
                     next.parts.retain(|p| !scope.contains(&p.part.id));
                     o.state = Arc::new(next);
+                    return Ok(o);
+                }
+                // Still open (a box's walls given their floor): joined into one surface along
+                // the edges they share.
+                let merge = Merge {
+                    op: BooleanOp::Add,
+                    merge_all: false,
+                    scope: &scope,
+                    scope_set: true,
+                    surface: true,
+                };
+                if let Ok(o) = self.combine(id, &merge, tool.clone(), state, state.geoms.clone())
+                    && o.state.parts.len() < state.parts.len() + 1
+                {
                     return Ok(o);
                 }
             }

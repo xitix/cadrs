@@ -38,7 +38,7 @@ impl PartStudio<'_> {
         let mut lost = 0;
         for p in refs::picks(param(f, "regions")) {
             match p {
-                Pick::WholeSketch(s) => match self.features.get(&s) {
+                Pick::WholeSketch(s, _) => match self.features.get(&s) {
                     Some(id) => x.region_sketches.push(*id),
                     None => lost += 1,
                 },
@@ -46,7 +46,11 @@ impl PartStudio<'_> {
                     let rs = self.region_of(&q);
                     if !rs.is_empty() {
                         for r in rs {
-                            if !x.regions.iter().any(|x| x.key() == r.key()) {
+                            if !x
+                                .regions
+                                .iter()
+                                .any(|x| x.key() == r.key() && x.seed == r.seed)
+                            {
                                 x.regions.push(r);
                             }
                         }

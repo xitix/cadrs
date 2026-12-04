@@ -91,7 +91,7 @@ impl Rebuilder {
             }
             p.part_mut().derived = m.derived;
             if !m.connectors.is_empty() {
-                Arc::make_mut(&mut p.part_mut().solid).connectors = m.connectors;
+                p.part_mut().solid.make_mut().connectors = m.connectors;
             }
         }
         Ok(out)
@@ -268,6 +268,26 @@ impl Rebuilder {
                     Err(e) => {
                         release(&mut self.kernel, &bodies);
                         return Err(format!("Turning Y up failed: {e}"));
+                    }
+                }
+            }
+        }
+        if let Some((p, [qx, qy, qz, qw])) = x.placement {
+            let place = cadrs_kernel::Transform::from_parts(
+                nalgebra::Translation3::new(p[0], p[1], p[2]),
+                nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                    qw, qx, qy, qz,
+                )),
+            );
+            for i in 0..bodies.len() {
+                match self.kernel.transform(bodies[i].0, &place) {
+                    Ok(r) => {
+                        self.kernel.release(bodies[i].0);
+                        bodies[i].0 = r.bodies[0];
+                    }
+                    Err(e) => {
+                        release(&mut self.kernel, &bodies);
+                        return Err(format!("Placing the shape failed: {e}"));
                     }
                 }
             }

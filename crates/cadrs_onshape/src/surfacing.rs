@@ -5,7 +5,7 @@ use cadrs_core::advanced::{
     PathRef, ProfileControl, SweepFeature, SweepScale, SweepTwist, TwistType,
 };
 use cadrs_core::command::CommandError;
-use cadrs_core::document::{BodyType, BooleanOp, FeatureKind, ThinWall};
+use cadrs_core::document::{BodyType, BooleanOp, FaceRef, FeatureKind, ThinWall};
 use cadrs_core::surfacing::{
     Continuity, FillEdge, FillFeature, HelixFeature, HelixPath, HelixType, ThickenFeature,
 };
@@ -271,9 +271,26 @@ impl PartStudio<'_> {
         };
         let mut lost = 0;
         let parts = self.parts();
+        let same = |a: &[FaceRef], b: &[FaceRef]| {
+            a.len() == b.len() && a.iter().all(|f| b.iter().any(|g| g.face == f.face))
+        };
+        // What each pick that matches several faces matches.
+        let ambiguous: Vec<Vec<FaceRef>> = {
+            let model = self.model(&parts);
+            refs::picks(param(f, "entities"))
+                .iter()
+                .filter_map(|p| match p {
+                    Pick::Query(q) if q.get("entityType").and_then(Q::as_str) == Some("FACE") => {
+                        Some(model.faces(q))
+                    }
+                    _ => None,
+                })
+                .filter(|fs| fs.len() > 1)
+                .collect()
+        };
         for p in refs::picks(param(f, "entities")) {
             match p {
-                Pick::WholeSketch(s) => match self.features.get(&s) {
+                Pick::WholeSketch(s, _) => match self.features.get(&s) {
                     Some(id) => x.sketches.push(*id),
                     None => lost += 1,
                 },
@@ -287,6 +304,20 @@ impl PartStudio<'_> {
                         continue;
                     }
                     let model = self.model(&parts);
+                    // Picks cadrs can't tell apart (the faces of one fillet, each named by
+                    // the edge it rounded): as many picks as the faces they all match are
+                    // those faces, one each.
+                    let all = model.faces(&q);
+                    if all.len() > 1
+                        && ambiguous.iter().filter(|a| same(a, &all)).count() >= all.len()
+                    {
+                        for face in all {
+                            if !x.faces.iter().any(|g| g.face == face.face) {
+                                x.faces.push(face);
+                            }
+                        }
+                        continue;
+                    }
                     match model.face(&q) {
                         Some(face) if !x.faces.iter().any(|g| g.face == face.face) => {
                             x.faces.push(face)
@@ -327,7 +358,28 @@ impl PartStudio<'_> {
             (x.thickness1, x.thickness1_expr) = self.length_or(f, "thickness1", 5.0);
             (x.thickness2, x.thickness2_expr) = self.length_or(f, "thickness2", 0.0);
         }
-        x.flip = Self::flag(f, "oppositeDirection");
+        // An extruded curve's side faces the curve's direction crossed with the extrude's in
+        // Onshape, and the other way in cadrs (a surface joined to one, a fill or a fillet,
+        // faces as it does): the same thickness lies on the other side, so the arrow is the
+        // other one.
+        let feats = self
+            .s
+            .doc
+            .element(self.el)
+            .map(|e| e.features().to_vec())
+            .unwrap_or_default();
+        let extruded_surface = |op: cadrs_core::FeatureId| {
+            feats.iter().any(|g| {
+                g.id == op
+                    && matches!(&g.kind, FeatureKind::Extrude(e) if e.body == BodyType::Surface)
+            })
+        };
+        let other_way = x.parts.iter().any(|p| extruded_surface(p.feature))
+            || x.faces.iter().any(|g| {
+                matches!(g.face.origin, cadrs_kernel::naming::FaceOrigin::Side { .. })
+                    && extruded_surface(cadrs_core::FeatureId(g.face.op))
+            });
+        x.flip = Self::flag(f, "oppositeDirection") != other_way;
         x.keep_tools = Self::flag(f, "keepTools");
         if x.op != BooleanOp::New {
             let mut l = 0;
@@ -813,7 +865,7 @@ impl PartStudio<'_> {
         let parts = self.parts();
         for p in picks {
             match p {
-                Pick::WholeSketch(s) => match self.features.get(&s) {
+                Pick::WholeSketch(s, _) => match self.features.get(&s) {
                     Some(id) => x.sketches.push(*id),
                     None => lost += 1,
                 },
@@ -1053,6 +1105,58 @@ pub(crate) fn sweep_law(
         None
     };
     Ok((twist, scale))
+}
+
+impl PartStudio<'_> {
+    /// Onshape's Rib: walls along sketch curves up to the parts, normal or parallel to the
+    /// sketch's plane (cadrs' Rib).
+    pub(crate) fn rib(
+        &mut self,
+        f: &Value,
+        fid: &str,
+        fr: &mut FeatureReport,
+    ) -> Result<(), CommandError> {
+        use cadrs_core::rib::{RibDirection, RibFeature};
+        let mut lost = 0;
+        let mut curves = Vec::new();
+        for p in refs::picks(param(f, "profiles")) {
+            match p {
+                Pick::Query(q) => match self.sketch_curve(&q) {
+                    Some(c) if !curves.contains(&c) => curves.push(c),
+                    Some(_) => {}
+                    None => lost += 1,
+                },
+                _ => lost += 1,
+            }
+        }
+        if curves.is_empty() {
+            return Err(CommandError::Invalid(
+                "none of its profiles is a sketch curve cadrs found".into(),
+            ));
+        }
+        let mut l = 0;
+        let parts = self.parts_param(f, "parts", &mut l);
+        let (thickness, thickness_expr) = self.length_or(f, "thickness", 2.0);
+        let x = RibFeature {
+            curves,
+            parts,
+            thickness,
+            thickness_expr,
+            direction: if Self::text(f, "ribExtrusionDirection") == "PARALLEL_TO_SKETCH_PLANE" {
+                RibDirection::Parallel
+            } else {
+                RibDirection::Normal
+            },
+            flip: Self::flag(f, "oppositeDirection"),
+            extend: Self::flag(f, "extendProfilesUpToPart"),
+            merge: Self::flag(f, "mergeRibs"),
+        };
+        Self::lost_note(fr, lost, "profiles");
+        Self::lost_note(fr, l, "parts");
+        self.add(f, fid, "Rib", FeatureKind::Rib(x), fr)?;
+        self.debug_parts(f);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

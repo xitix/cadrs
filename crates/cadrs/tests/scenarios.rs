@@ -378,6 +378,55 @@ fn scenario_viewport_orbit() {
     run_scenario("viewport_orbit");
 }
 
+/// Issue #230: a touchpad's two fingers rotate, pan and pinch the 3D view; the preferences.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_touchpad() {
+    run_scenario("gestures_touchpad");
+}
+
+/// Issues #230, #305: a touch screen in a Part Studio and a sketch.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_touch() {
+    run_scenario("gestures_touch");
+}
+
+/// Issues #230, #305: touchpad and touch screen on a drawing's sheet.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_sheet() {
+    run_scenario("gestures_sheet");
+}
+
+/// Issues #230, #305: touchpad and touch screen on a schematic.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_board() {
+    run_scenario("gestures_board");
+}
+
+/// Issues #230, #305: an assembly made by taps; a finger drags a part, or rotates the view.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_assembly() {
+    run_scenario("gestures_assembly");
+}
+
+/// Issues #230, #305: the touchpad preferences, set by touch.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_preferences() {
+    run_scenario("gestures_preferences");
+}
+
+/// Issue #305: a toolbar wider than its window scrolls sideways.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_toolbar() {
+    run_scenario("gestures_toolbar");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_plane_hover_select() {
@@ -520,6 +569,24 @@ fn scenario_tooltip_details() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tool_details_all() {
     run_scenario("tool_details_all");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_bench_assembly() {
+    run_scenario("bench_assembly");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_bench_assembly_mated() {
+    run_scenario("bench_assembly_mated");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_bench_assembly_nested() {
+    run_scenario("bench_assembly_nested");
 }
 
 #[test]
@@ -1465,6 +1532,15 @@ fn luminance_stats(img: &image::RgbaImage) -> (f64, f64) {
     }
     let mean = sum / n;
     (mean, sum2 / n - mean * mean)
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_variable_studio() {
+    // The Variable Studio's table, its errors and its order, a Part Studio that follows it, a
+    // studio left a draft, and Insert Variable Studio (`cadrs_app_variable_studio`): checked by
+    // the scenario's ExpectText steps.
+    run_scenario("variable_studio");
 }
 
 #[test]
@@ -2805,6 +2881,14 @@ fn scenario_model_plate_cut() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_rib() {
+    // An L-bracket and a line across its corner; the toolbar's Rib, Parallel to sketch plane:
+    // the gusset fills the corner. The scenario checks the part's volume before and after.
+    run_scenario("rib");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations() {
     run_scenario("configurations");
 }
@@ -2833,6 +2917,37 @@ fn scenario_gizmo_and_icon_styles() {
     // #377: the navigation gizmo's three looks and the mono icons; its `ExpectValue` steps
     // check that only the look in force is shown.
     run_scenario("gizmo_and_icon_styles");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_edit_detail() {
+    // #489: a detail view's circle resized by its rim's grip and moved by its centre's on the
+    // parent view, each one undo step; its `Expect…` steps read the circle.
+    run_scenario("drawing_edit_detail");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_drive_undo() {
+    // A driving dimension typed in a drawing dimension's palette, then one Ctrl+Z: the part
+    // and the drawing are back as they were (the update joined the change's undo step).
+    run_scenario("drawing_drive_undo");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_drive_rounded() {
+    // The Model value field on an inch drawing: Enter on it untouched changes nothing, its
+    // rounded size typed anew sets the part to exactly that.
+    run_scenario("drawing_drive_rounded");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_cut_list() {
+    // #318: Insert cut list places the frame's cut list table on the sheet, one undo step.
+    run_scenario("drawing_cut_list");
 }
 
 #[test]
@@ -2878,4 +2993,10 @@ fn scenario_drawing_typed_scale() {
 fn scenario_drawing_assembly_section() {
     // #267: an assembly's section view is cut and hatched (`section-hatch A`).
     run_scenario("drawing_assembly_section");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_p2p_compute_flags() {
+    run_scenario("p2p_compute_flags");
 }

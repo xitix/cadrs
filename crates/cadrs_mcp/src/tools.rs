@@ -18,6 +18,59 @@ pub struct OpenDocument {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetVariables {
+    /// The tab's name (a Part Studio or a Variable Studio); omitted: the active tab.
+    #[serde(default)]
+    pub tab: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetVariable {
+    /// The variable's name, with or without its `#`.
+    pub name: String,
+    /// Its new value: an expression ("40 mm", "#width / 2") or a number in its type's unit;
+    /// omitted: as it is.
+    #[serde(default)]
+    pub expr: Option<serde_json::Value>,
+    /// "Length", "Angle", "Number" or "Any"; omitted: as it is (a new row: Length).
+    #[serde(default)]
+    pub var_type: Option<String>,
+    /// Its description; omitted: as it is.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The tab's name (a Part Studio or a Variable Studio); omitted: the active tab.
+    #[serde(default)]
+    pub tab: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetThreadsCosmetic {
+    /// true: every Thread feature cosmetic (the part left plain, the thread drawn on it as a
+    /// texture at its pitch); false: every one modelled (its groove cut).
+    pub cosmetic: bool,
+    /// The Part Studio's name; omitted: the active tab.
+    #[serde(default)]
+    pub tab: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteVariable {
+    /// The variable's name, with or without its `#`.
+    pub name: String,
+    /// The tab's name (a Part Studio or a Variable Studio); omitted: the active tab.
+    #[serde(default)]
+    pub tab: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListFeatureTypes {
+    /// One type's name (any case): its fields with their defaults, as add_feature's `params`
+    /// take them. Omitted: every type with its other names and its fields' names.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AddPartStudio {
     /// The tab's name; omitted: the next default ("Part Studio 2").
     #[serde(default)]
@@ -253,6 +306,11 @@ pub struct SetPreferences {
     /// unchanged.
     #[serde(default)]
     pub frame_stats: Option<String>,
+    /// How finely the parts of a big assembly are drawn: "automatic" (each part by its size
+    /// on screen, coarser while the view is slow), "draft", "low", "medium" or "full" (as a
+    /// Part Studio shows them). Omitted: unchanged.
+    #[serde(default)]
+    pub display_quality: Option<String>,
     /// The navigation gizmo at the view's bottom right: "sphere-xyz" (a ball with X, Y and Z
     /// knobs), "onshape" (a cube with named faces) or "wire-cube" (a see-through cube drawn by
     /// its edges). Omitted: unchanged.
@@ -262,6 +320,15 @@ pub struct SetPreferences {
     /// colour). Omitted: unchanged.
     #[serde(default)]
     pub icons: Option<String>,
+    /// What two fingers swiped on a touchpad do to a 3D view: "rotate" (Shift pans), "pan"
+    /// (Shift rotates) or "zoom" (as the wheel). A pinch, or Ctrl with the swipe, always
+    /// zooms. Omitted: unchanged.
+    #[serde(default)]
+    pub touchpad_swipe: Option<String>,
+    /// Which device scrolls: "automatic" (told from the scroll), "wheel" (every scroll zooms
+    /// as a mouse wheel) or "touchpad" (every scroll is two fingers). Omitted: unchanged.
+    #[serde(default)]
+    pub scroll_device: Option<String>,
 }
 
 /// Renames a part and/or sets its colour.
@@ -313,7 +380,17 @@ pub struct AddFeature {
     /// "transform_type": "ScaleXyz", "scale_xyz": [sx, sy, sz] scales along the axes. A Wrap
     /// ({"kind": "Emboss"|"Deboss"|"Scribe", "sketches": [sketch id] or "regions", "face": a
     /// cylindrical or flat face ref, "depth": mm, "depth_expr"}) wraps a sketch (on a plane
-    /// parallel to the face, or to the cylinder's axis) onto the face.
+    /// parallel to the face, or to the cylinder's axis) onto the face. A Variable ({"name":
+    /// "width", "expr": "40 mm" or "#other / 2" (or "value": a number), "var_type": "Length" |
+    /// "Angle" | "Number" | "Any", "description"}) is listed as "#width" and used in any field's
+    /// expression as #width; it must be above the features that use it (`before`). An Image
+    /// ({"file": a PNG, JPEG or GIF path, "plane": "Top" | "Front" | "Right" or
+    /// "plane_feature": a Plane feature's name, "center": [u, v] mm, "width" and/or "height"
+    /// mm (one alone keeps the aspect) or "dpi" (a scan at that resolution comes out its real
+    /// size), "rotation": degrees counter-clockwise}) is a picture on a plane, to trace or check
+    /// a model against. Also: Enclose, Thread, Gear, Frame, FrameTrim, CutList,
+    /// CircularPattern (Pattern is linear). list_feature_types lists every type with its fields
+    /// and their defaults; an unknown type's error lists the names.
     #[serde(rename = "type")]
     pub kind: String,
     /// The feature's fields as JSON, merged over the type's defaults (so only the fields that
@@ -329,6 +406,10 @@ pub struct AddFeature {
     /// The Part Studio tab's name; omitted: the active tab.
     #[serde(default)]
     pub part_studio: Option<String>,
+    /// Insert it just above this feature (by name), as dragging it there in the feature list
+    /// does; omitted: at the rollback bar (the end of the list). One undo step either way.
+    #[serde(default)]
+    pub before: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -410,6 +491,14 @@ pub struct SketchIds {
     pub points: Vec<EntityId>,
     pub dimensions: Vec<EntityId>,
     pub constraints: Vec<EntityId>,
+    /// Ids left out of the lists above to keep the reply short (an edit that made thousands,
+    /// a big pattern): get_feature lists them all.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub omitted: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A closed region of a sketch, with a point inside it to pass to extrude.
@@ -663,22 +752,28 @@ pub struct AssemblyName {
     pub assembly: Option<String>,
 }
 
-/// Inserts a Part Studio, or one of its parts, into an assembly.
+/// Inserts a Part Studio, one of its parts, or another Assembly into an assembly.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct InsertInstance {
     /// The Assembly tab's name; omitted: the active tab.
     #[serde(default)]
     pub assembly: Option<String>,
-    /// The Part Studio tab to insert from.
+    /// The tab to insert from: a Part Studio, or another Assembly (a subassembly instance).
     pub part_studio: String,
     /// One part of it, by name ("Part 1"); omitted: the whole Part Studio as one rigid
-    /// instance (all its parts, moving as one).
+    /// instance (all its parts, moving as one). Not for an Assembly.
     #[serde(default)]
     pub part: Option<String>,
     /// Where the instance's origin goes in the assembly, [x, y, z] in mm; omitted: the
     /// assembly's origin, so the parts sit where they are in their Part Studio.
     #[serde(default)]
     pub translation: Option<[f64; 3]>,
+    /// Insert one instance on each point of a sketch instead of one at `translation` (a sketch
+    /// of points, patterned in the sketch for a grid or a ring): its origin on the point, its
+    /// X, Y and Z along the sketch plane's. All of them are one undo step, and the answer is
+    /// how many were inserted rather than the whole assembly.
+    #[serde(default)]
+    pub on_sketch_points: Option<SketchPoints>,
     /// Fix the instance in place (the solver keeps it put, as ground); default false.
     #[serde(default)]
     pub fixed: bool,
@@ -687,6 +782,15 @@ pub struct InsertInstance {
     /// not given take the Part Studio's active values. Omitted: the active configuration.
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// The points of a sketch, as places to insert instances on.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SketchPoints {
+    /// The Part Studio the sketch is in; its coordinates are taken as the assembly's.
+    pub part_studio: String,
+    /// The sketch's name ("Sketch 1"). Its points that no curve uses are the places.
+    pub sketch: String,
 }
 
 /// A Part Studio's configuration.

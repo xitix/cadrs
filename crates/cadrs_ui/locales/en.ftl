@@ -132,7 +132,7 @@ preferences-group-connect = Connect
 preferences-navigation = Navigation
 preferences-assembly = Assembly
 preferences-interface-about = How cadrs looks, and what the 3D view shows.
-preferences-navigation-about = How the mouse moves the 3D view.
+preferences-navigation-about = How the mouse, a touchpad and a touch screen move the view.
 preferences-assembly-about = How parts move in an assembly.
 preferences-import = Import
 preferences-import-about = How files from other CAD programs are read.
@@ -152,6 +152,41 @@ preferences-group-features = Features in progress
 preferences-feature-social = Shops, quotes and orders
 preferences-feature-experimental = Experimental
 preferences-feature-social-note = Organizations and shops, requests for quotes and orders, contacts, linking your devices, credits and the public chat, peer to peer. Experimental: what you make with it may not carry over to a later version, and the people you deal with need it turned on too.
+preferences-feature-p2p-compute-use = P2P Compute Use
+preferences-feature-p2p-compute-use-note = Rebuilds, exports and drawing views also go to the computers listed below, which compute them and send the results back. For heavy documents: each Part Studio goes to the same computer every time, so it keeps what it worked out. Needs the network on.
+preferences-feature-p2p-compute-provide = P2P Compute Provide
+preferences-feature-p2p-compute-provide-note = This computer does the geometry work of the computers listed below, while cadrs is online. Their documents' features come here to be computed; what is worked out is kept and shared by everyone it computes for.
+preferences-compute-peers = Compute on
+preferences-compute-peers-note = The cadrs IDs of the computers to compute on, separated by commas (up to 16). Each needs P2P Compute Provide on, with this computer's cadrs ID in its list.
+preferences-compute-here-too = Also compute here
+preferences-compute-here-too-note = This computer works on each job at the same time, and the first answer is used: never slower than working alone. Off, the work is left to the other computers, and comes back here when none can take it.
+preferences-compute-allowed = Compute for
+preferences-compute-allowed-note = The cadrs IDs of the computers this one computes for, separated by commas (up to 16). Nobody else is let in.
+preferences-compute-ids-placeholder = cadrs IDs, separated by commas
+preferences-compute-ids-invalid = Not a cadrs ID: { $text }
+preferences-compute-ids-too-many = Up to 16 cadrs IDs in a list.
+preferences-compute-status = Status
+preferences-compute-offline = Offline: connect with the network button at the top to compute with other computers.
+preferences-compute-peer-connected = { $peer }: connected
+preferences-compute-peer-connecting = { $peer }: connecting…
+preferences-compute-peer-failed = { $peer }: { $why }
+preferences-compute-last-here = The last job was done on this computer.
+preferences-compute-last-there = The last job was done by { $peer }.
+preferences-compute-last-unreachable = The last job was done here: { $peer } couldn't take it: { $why }.
+preferences-compute-serving = Computers this one computes for now: { $count }
+preferences-compute-why-off = it doesn't compute for others now
+preferences-compute-why-not-allowed = it doesn't compute for this computer's cadrs ID
+preferences-compute-why-release = it runs another release of cadrs (both need the same one)
+preferences-compute-why-build = its build of cadrs makes geometry differently (both need the same build)
+preferences-compute-why-in-app = its geometry kernel runs inside its app
+preferences-compute-why-busy = it is computing for as many computers as it can already
+preferences-compute-why-no-kernel = its geometry kernel didn't start
+preferences-compute-why-not-connected = not connected to it
+preferences-compute-why-no-answer = it didn't answer
+preferences-compute-why-lost = the connection to it was lost
+preferences-compute-why-not-cadrs = what answered isn't cadrs
+preferences-compute-why-offline = this computer's network isn't running
+preferences-compute-why-not-here = it hasn't what a Derived feature reads (another of your documents)
 # The headings in Interface.
 preferences-group-appearance = Appearance
 preferences-group-grid = Grid and origin
@@ -185,6 +220,13 @@ preferences-frame-stats = Frame stats
 preferences-frame-stats-off = Off
 preferences-frame-stats-fps = Frame rate
 preferences-frame-stats-details = Frame rate and details
+preferences-display-quality = Display quality
+preferences-display-quality-automatic = Automatic
+preferences-display-quality-draft = Draft
+preferences-display-quality-low = Low
+preferences-display-quality-medium = Medium
+preferences-display-quality-full = Full
+preferences-display-quality-note = How finely the parts of a big assembly are drawn. Automatic draws each part as finely as its size on screen needs, and coarser while the view is slow. Picks, measurements and exports always use the exact parts.
 # The row with the Time systems switch (measuring the app itself).
 preferences-profiling = Profiling
 # The headings in Navigation.
@@ -198,6 +240,26 @@ preferences-orbit-about-pointer-note = A rotate drag that starts on a part turns
 preferences-wheel-zoom = Wheel zoom
 preferences-invert-wheel-zoom = Invert zoom direction
 preferences-invert-wheel-zoom-note = Off, rolling the wheel away from you zooms in. On, rolling it toward you zooms in.
+# Preferences › Navigation › Touchpad: two fingers swiped on a laptop's touchpad, and which device scrolls.
+preferences-touchpad-heading = Touchpad
+preferences-touchpad-swipe = Two-finger swipe
+preferences-touchpad-swipe-rotate = Rotates the view
+preferences-touchpad-swipe-pan = Pans the view
+preferences-touchpad-swipe-zoom = Zooms, as the wheel does
+preferences-touchpad-swipe-note = In a 3D view. Shift with the swipe does the other of rotate and pan; a pinch, or Ctrl with the swipe, zooms. A drawing's sheet, a board and a node graph are panned.
+preferences-scroll-device = Scrolling with
+preferences-scroll-device-automatic = Automatic
+preferences-scroll-device-wheel = A mouse wheel
+preferences-scroll-device-touchpad = A touchpad
+preferences-scroll-device-note = A mouse wheel zooms; a touchpad's two fingers do what is set above. Automatic tells them apart where the system says which it is. Choose one if the view zooms when you swipe, or turns when you roll the wheel.
+# Preferences › Navigation › Touch screen: what fingers do (rows to read; nothing to set).
+preferences-touch-heading = Touch screen
+preferences-touch-one = One finger
+preferences-touch-one-note = A tap is a click. Dragged, it rotates the 3D view and scrolls a list. Where a drag belongs to a tool it is the left mouse button: in a sketch, on a drawing or a board, on a handle, and on a part of an assembly.
+preferences-touch-two = Two fingers
+preferences-touch-two-note = Moved together they pan the view; pinched, they zoom about the point between them.
+preferences-touch-hold = Touch and hold
+preferences-touch-hold-note = Lifted without moving, it is a right-click, which opens the menu. Dragged, it is the left mouse button anywhere: a box to select by, a slider, a dialog moved.
 # Preferences › Navigation › View: the row's label, its switch, and the note under it.
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
@@ -846,6 +908,7 @@ shell-props-vendor = Vendor
 shell-props-assembly-title = Assembly properties
 shell-props-part-title = Part properties
 shell-props-generate-part-number = Generate next part number
+shell-props-combined-placeholder = Combine values, e.g. M{"{"}Size{"}"}x{"{"}Length{"}"}-A4
 shell-props-unit-of-measure = Unit of measure
 shell-props-category = Category
 shell-props-no-material = No material
@@ -1529,6 +1592,9 @@ view-derived-all = Part Studio (every part, sketch and plane)
 # A section heading: the mate connectors the derived parts are placed at.
 view-derived-locations = Locations
 view-derived-locations-placeholder = Mate connectors (the origin when empty)
+# A Custom feature dialog's section: the parts of this Part Studio its copies are merged with.
+view-custom-merge = Merge with
+view-custom-merge-placeholder = Parts to merge with
 # A section heading: how the source is placed.
 view-derived-placement = Placement
 view-derived-base-origin = Base origin
@@ -2566,6 +2632,9 @@ model-pattern-axis = Axis of pattern
 model-pattern-equal-spacing = Equal spacing
 model-pattern-path = Path to pattern along
 model-pattern-tangent-to-curve = Tangent to curve
+model-pattern-scale-instances = Scale instances
+model-pattern-scale = Scale of the last
+model-pattern-scale-runs = Runs
 model-reapply-features = Reapply features
 model-mirror-plane = Mirror plane
 
@@ -2580,6 +2649,7 @@ model-transform-axis = Axis of rotation
 model-transform-scale-point = Point to scale about (origin)
 # A checkbox: scale about the centroid of the parts together, not a point.
 model-transform-scale-centroid = Scale about centroid
+model-transform-scale-local = Along the point's axes
 # A scale factor (a number field's label).
 model-transform-scale = Scale
 # A checkbox: the Transform moves a copy of the part.
@@ -2617,6 +2687,7 @@ model-helix-turns-and-pitch = Turns and pitch
 model-helix-revolutions = Revolutions
 model-height = Height
 model-start-angle = Start angle
+model-helix-taper = Taper
 model-clockwise = Clockwise
 model-counterclockwise = Counterclockwise
 # The Fill's boundary edges and curves (a field's placeholder).
@@ -2758,12 +2829,27 @@ model-thread-right-hand = Right-hand
 # A thread's handedness.
 model-thread-left-hand = Left-hand
 model-thread-edge = Cylinder or hole edge
+# The Rib dialog: the curves it runs along, the parts it runs to, its direction and options.
+model-rib-curves = Sketch curves
+model-rib-parts = Parts (every part when none)
+model-rib-normal = Normal to sketch plane
+model-rib-parallel = Parallel to sketch plane
+model-rib-extend = Extend to part
+model-rib-merge = Merge with part
 model-thread-major-diameter = Major diameter
 # A thread's end: it runs to the end of its cylinder.
 model-thread-up-to-end = Up to end
 model-length = Length
 # The Size list's last entry: a diameter and pitch typed in.
 model-thread-custom = Custom
+# The Thread dialog's Cosmetic checkbox (#493) and its tooltip.
+model-thread-cosmetic = Cosmetic
+model-thread-cosmetic-tip = Leave the part plain and only draw the thread, on the model and in drawings, instead of cutting it: much lighter to build and to show
+model-thread-all = All threads
+model-thread-all-cosmetic = Cosmetic
+model-thread-all-cosmetic-tip = Make every thread of this Part Studio cosmetic: plain parts with the thread shown as a texture, quick to rebuild
+model-thread-all-modelled = Modelled
+model-thread-all-modelled-tip = Cut every thread of this Part Studio as a helical groove
 
 ## crates/cadrs_app/src/flat_ui.rs
 model-flat-no-pattern = The sheet metal model has no flat pattern to sketch on
@@ -2963,7 +3049,7 @@ shell-mcp-port-title = MCP server port
 # { $text } is what was typed.
 shell-mcp-port-invalid = Not a port: { $text } (a number from 1 to 65535)
 
-## crates/cadrs_app/src/simulation_ui.rs
+## crates/cadrs_app_simulation/src/lib.rs
 # { $count } is 1.
 model-sim-one-face = { $count } face
 # { $count } is how many faces (not 1).
@@ -3069,7 +3155,7 @@ model-variable-type-number = Number
 # A variable's type: any value (a number, a length, an angle…).
 model-variable-type-any = Any
 
-## crates/cadrs_app/src/variable_studio_ui.rs
+## crates/cadrs_app_variable_studio/src/lib.rs
 # A Variable Studio is a tab holding variables for the whole document (a feature name).
 model-vs-insert = Insert Variable Studio
 model-vs-insert-tooltip = Insert the variables of another Variable Studio, of this document or a version of another
@@ -3901,10 +3987,15 @@ drawing-insert-view = Insert view
 drawing-close-esc = Close (Esc)
 drawing-select-part-or-assembly = Select a part or assembly
 drawing-studio-referenced-tooltip = A Part Studio is referenced, not a part
-drawing-named-positions-option = Named positions and exploded views (assemblies)
-drawing-named-positions-tooltip = Named positions and exploded views come with assemblies
 drawing-studio-referenced-warning = A whole Part Studio is referenced. Its properties differ from a part's, so the title block and notes won't show a part's name. Expand the studio and pick the part.
 drawing-click-sheet-to-place-view = Click on the sheet to place the view.
+drawing-arrangement-tooltip = Show the assembly as assembled, in one of its exploded views, or in one of its named positions
+drawing-arrangement-assembled = As assembled
+drawing-arrangement-deleted = Deleted arrangement
+# { $name } is an exploded view's name ("Exploded view 1").
+drawing-arrangement-exploded = Exploded: { $name }
+# { $name } is a named position's name ("Open").
+drawing-arrangement-position = Position: { $name }
 # A tab: this document's parts.
 drawing-tab-current-document = Current document
 # A tab: other documents' parts.
@@ -3925,6 +4016,19 @@ drawing-hint-cutting-line = Drag to move the cutting line · click to see { $sec
 drawing-hint-cutting-end = Drag to turn or shorten the cutting line; drop on a point of the view to hold it there · click to see { $section } in { $name }
 drawing-hint-cutting-line-drag = Moving the cutting line of { $section } · Esc to cancel
 drawing-hint-cutting-end-drag = Changing the cutting line of { $section }: drop on a point of the view to hold the end there · Esc to cancel
+# The hints of a selected view's region grips (#489): a detail circle, a crop or broken-out boundary, a break line.
+drawing-hint-detail-move = Detail circle: drag to show another part of the view · Esc to cancel
+drawing-hint-detail-resize = Detail circle: drag to make it larger or smaller · Esc to cancel
+drawing-hint-boundary-move = Boundary: drag to move it · Esc to cancel
+drawing-hint-boundary-point = Boundary point: drag to reshape the boundary · Esc to cancel
+drawing-hint-break-move = Break line: drag to remove more or less of the view · Esc to cancel
+# A broken-out section's depth in a view's Properties (#489): how deep the material is removed, from the front of the view.
+drawing-view-props-broken-out-depth = Broken-out depth
+drawing-view-props-depth-invalid = The cut depth wasn't changed: type a depth greater than zero, such as 12, 12 mm or 0.5 in
+drawing-view-props-arrangement = Arrangement
+# The first entry of a view's scale list in its Properties (#330): the view follows its sheet's scale, or its parent view's. { $scale } is that scale, as "1:2".
+drawing-view-props-scale-sheet = Sheet scale ({ $scale })
+drawing-view-props-scale-parent = Parent view's scale ({ $scale })
 drawing-hint-section-jump = Double-click to see { $section } in { $name }
 
 ## crates/cadrs_app/src/drawing/flat_views.rs
@@ -4001,7 +4105,6 @@ drawing-view-props-reference = Reference
 # A drawing scale (e.g. 1:2), a field's label.
 drawing-scale = Scale
 drawing-scale-custom = Or type one, e.g. 1:3
-drawing-view-props-inherited = Inherited from the parent view
 # A drawing sheet, a field's label.
 drawing-sheet = Sheet
 # { $name } is the drawing view's name.
@@ -4022,6 +4125,10 @@ drawing-update-up-to-date = Update from this workspace: the drawing is up to dat
 drawing-update-one-bom-table = 1 BOM table
 # { $count } is how many BOM tables (2 or more).
 drawing-update-bom-tables = { $count } BOM tables
+# Tables of a drawing (BOM and cut list tables together).
+drawing-update-one-table = 1 table
+# { $count } is how many tables (2 or more).
+drawing-update-tables = { $count } tables
 drawing-update-one-view = 1 view
 # { $count } is how many drawing views (2 or more).
 drawing-update-views = { $count } views
@@ -4055,6 +4162,15 @@ drawing-tool-callout = Callout
 drawing-tool-table = Table
 # BOM is short for bill of materials.
 drawing-tool-insert-bom = Insert BOM
+drawing-tool-insert-cut-list = Insert cut list
+drawing-cut-list-none = No frame members to list: the sheet shows no Part Studio with frames
+# The cut list table's column headings on a drawing.
+drawing-cut-list-item = Item
+drawing-cut-list-profile = Profile
+# { $unit } is the drawing's length unit ("mm", "in").
+drawing-cut-list-length = Length ({ $unit })
+# { $end } is 1 or 2: the angle of a member's first or second end cut.
+drawing-cut-list-angle = Angle { $end }
 drawing-tool-centerline = Centerline
 drawing-tool-centermark = Centermark
 # The point where two edges would meet if extended.
@@ -4273,6 +4389,14 @@ drawing-sheet-show-border = Show border
 # Zones: the lettered and numbered grid along a sheet's border.
 drawing-sheet-show-zones = Show zones
 drawing-sheet-show-title-block = Show title block
+drawing-title-fields = Title block (all sheets)
+drawing-title-drawn-by = Drawn by
+drawing-title-drawn-date = Drawn on
+drawing-title-checked-by = Checked by
+drawing-title-checked-date = Checked on
+drawing-title-approved-by = Approved by
+drawing-title-approved-date = Approved on
+drawing-title-company = Company
 # The part or assembly whose properties the sheet's title block shows.
 drawing-sheet-referenced-object = Referenced object
 drawing-sheet-reference-help = The title block and parametric notes read this part's or assembly's properties.
@@ -4321,6 +4445,25 @@ drawing-dim-tolerance-symmetric = Symmetric
 drawing-dim-tolerance-deviation = Deviation
 # A tolerance type: the upper and lower limit values.
 drawing-dim-tolerance-limits = Limits
+# The palette's field of the size in the part that a drawing dimension measures.
+drawing-dim-model-value = Model value
+drawing-dim-model-value-tip = The size in the part: type a new one to change the sketch dimension or extrude depth that makes it
+# What a drawing dimension changed in the part: { $feature } is the feature's name ("Sketch 1", "Extrude 1").
+drawing-dim-model-sketch-dimension = The dimension in { $feature }
+drawing-dim-model-extrude-depth = The depth of { $feature }
+# { $name } is one of the two above; { $value } the new size ("12.5 mm").
+drawing-dim-model-changed = { $name } set to { $value }
+drawing-dim-model-invalid = Type a size greater than zero
+drawing-dim-model-invalid-angle = Type an angle between 0° and 360°
+drawing-dim-model-not-a-size = Type a size, such as 12, 12 mm or 0.5 in
+drawing-dim-model-variable = Its size comes from { $variable }: change the variable in the Part Studio
+drawing-dim-model-ambiguous = More than one value in { $names } makes this size: change it in the Part Studio
+drawing-dim-model-not-found = No sketch dimension or extrude depth in the Part Studio makes this size
+drawing-dim-model-stale = This view is out of date: update the drawing, then type the size
+drawing-dim-model-configured = This view shows a configuration: change its sizes in the Part Studio's Configuration panel
+drawing-dim-model-loading = This view is still being drawn: try again in a moment
+# { $name } is drawing-dim-model-sketch-dimension or -extrude-depth.
+drawing-dim-model-refused = The Part Studio didn't accept that size for { $name }
 # Text before a dimension's value.
 drawing-dim-prefix = Prefix
 # Text after a dimension's value.
@@ -4419,7 +4562,7 @@ render-material-search = Search materials
 render-material-add-to = Add to { $library }
 render-material-remove = Remove material
 
-## crates/cadrs_app/src/render_ui.rs
+## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Choose a Part Studio or an Assembly to render.
 render-error-model-unavailable = The model isn't available.
 render-error-no-parts = The model has no parts to render.
@@ -7729,9 +7872,8 @@ node-view-kind-number = Number
 # An output that is on or off (1 or 0); a part property's text.
 node-view-kind-switch = Switch
 node-view-kind-text = Text
-# The instance context menu's submenu of a configured Part Studio's presets.
-# The features header's dropdown of the configuration's presets.
-node-view-active-preset = Preset the Part Studio shows
+# The last line of the tooltip of the features header's configuration button.
+node-view-configuration-open = Click to open the Configuration panel
 # Lays the node view's nodes out again (forgetting where they were dragged).
 node-view-arrange = Auto arrange
 # The node on the right listing the parts the Part Studio ends with.
@@ -7756,6 +7898,8 @@ view-shortcut-toggle-visibility = Hide or show the selection
 # The Configuration panel of a Part Studio: inputs (List, Checkbox) that build the studio in several variants.
 config-title = Configuration
 config-panel-tooltip = Configuration
+config-yes = Yes
+config-no = No
 config-add-input = Add input
 config-add-input-tooltip = Add a List or Checkbox input
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.

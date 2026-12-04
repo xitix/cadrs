@@ -26,6 +26,9 @@ How cadrs looks, and what the 3D view shows.
 ### Display
 
 - **Frame stats:** Off · Frame rate · Frame rate and details. Default: Off.
+- **Display quality:** Automatic · Draft · Low · Medium · Full. Default: Automatic.
+
+  How finely the parts of a big assembly are drawn. Automatic draws each part as finely as its size on screen needs, and coarser while the view is slow. Picks, measurements and exports always use the exact parts.
 - **Display:** Vertical sync (VSync), on by default.
 
   On, frames wait for the screen's refresh. Off, they are drawn as fast as they are made: the frame rate shows what a frame costs, but cadrs uses more power.
@@ -35,7 +38,7 @@ How cadrs looks, and what the 3D view shows.
 
 ## Navigation
 
-How the mouse moves the 3D view.
+How the mouse, a touchpad and a touch screen move the view.
 
 ### 3D view mouse controls
 
@@ -64,6 +67,27 @@ What each choice of Mouse controls does with the mouse:
 - **Sketch:** View normal to the sketch plane, off by default.
 
   When a sketch gets its plane, and when one is opened for editing, the view turns square to it, as N does.
+
+### Touchpad
+
+- **Two-finger swipe:** Rotates the view · Pans the view · Zooms, as the wheel does. Default: Rotates the view.
+
+  In a 3D view. Shift with the swipe does the other of rotate and pan; a pinch, or Ctrl with the swipe, zooms. A drawing's sheet, a board and a node graph are panned.
+- **Scrolling with:** Automatic · A mouse wheel · A touchpad. Default: Automatic.
+
+  A mouse wheel zooms; a touchpad's two fingers do what is set above. Automatic tells them apart where the system says which it is. Choose one if the view zooms when you swipe, or turns when you roll the wheel.
+
+### Touch screen
+
+- **One finger**
+
+  A tap is a click. Dragged, it rotates the 3D view and scrolls a list. Where a drag belongs to a tool it is the left mouse button: in a sketch, on a drawing or a board, on a handle, and on a part of an assembly.
+- **Two fingers**
+
+  Moved together they pan the view; pinched, they zoom about the point between them.
+- **Touch and hold**
+
+  Lifted without moving, it is a right-click, which opens the menu. Dragged, it is the left mouse button anywhere: a box to select by, a slider, a dialog moved.
 
 ### SpaceMouse
 
@@ -133,3 +157,9 @@ Features still being built. Each is off unless you turn it on, and may change or
 - **Shops, quotes and orders:** Experimental, off by default.
 
   Organizations and shops, requests for quotes and orders, contacts, linking your devices, credits and the public chat, peer to peer. Experimental: what you make with it may not carry over to a later version, and the people you deal with need it turned on too.
+- **P2P Compute Use:** Experimental, off by default.
+
+  Rebuilds, exports and drawing views also go to the computers listed below, which compute them and send the results back. For heavy documents: each Part Studio goes to the same computer every time, so it keeps what it worked out. Needs the network on.
+- **P2P Compute Provide:** Experimental, off by default.
+
+  This computer does the geometry work of the computers listed below, while cadrs is online. Their documents' features come here to be computed; what is worked out is kept and shared by everyone it computes for.

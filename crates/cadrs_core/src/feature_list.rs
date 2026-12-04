@@ -46,6 +46,7 @@ pub fn type_label(kind: &FeatureKind) -> &'static str {
             crate::pattern::PatternKind::Linear => "Linear pattern",
             crate::pattern::PatternKind::Circular => "Circular pattern",
             crate::pattern::PatternKind::Curve => "Curve pattern",
+            crate::pattern::PatternKind::Scale => "Scale pattern",
         },
         FeatureKind::Mirror(_) => "Mirror",
         FeatureKind::Draft(_) => "Draft",
@@ -53,6 +54,7 @@ pub fn type_label(kind: &FeatureKind) -> &'static str {
         FeatureKind::Composite(_) => "Composite part",
         FeatureKind::Import(_) => "Import",
         FeatureKind::Image(_) => "Image",
+        FeatureKind::Derived(d) if d.merge.is_some() => "Custom feature",
         FeatureKind::Derived(_) => "Derived",
         FeatureKind::Thicken(_) => "Thicken",
         FeatureKind::Enclose(_) => "Enclose",
@@ -63,6 +65,7 @@ pub fn type_label(kind: &FeatureKind) -> &'static str {
         FeatureKind::FaceBlend(_) => "Face blend",
         FeatureKind::Fill(_) => "Fill",
         FeatureKind::Thread(_) => "Thread",
+        FeatureKind::Rib(_) => "Rib",
         FeatureKind::Gear(_) => "Gear",
         FeatureKind::Frame(_) => "Frame",
         FeatureKind::FrameTrim(_) => "Frame trim",
@@ -568,6 +571,7 @@ mod tests {
             v: [0.0, 1.0, 0.0],
             seed: None,
             upright: false,
+            back: false,
         };
         let features = vec![
             sketch(s1, Some(cadrs_sketch::PlaneRef::Top)),

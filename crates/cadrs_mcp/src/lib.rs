@@ -44,6 +44,12 @@ pub enum Call {
     GetDocument,
     GetFrameStats(GetFrameStats),
     Rebuild(Rebuild),
+    GetVariables(GetVariables),
+    SetVariable(SetVariable),
+    DeleteVariable(DeleteVariable),
+    AddVariableStudio(AddPartStudio),
+    SetThreadsCosmetic(SetThreadsCosmetic),
+    ListFeatureTypes(ListFeatureTypes),
     AddPartStudio(AddPartStudio),
     AddAssembly(AddPartStudio),
     AddSketch(AddSketch),
@@ -624,9 +630,11 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Insert into an assembly a whole Part Studio (one rigid instance of all its parts) \
-        or one of its parts (by the name its Parts list shows, or its first name, \"Part 1\"), at a position (mm; omitted: the origin, so the parts sit where they are in their \
-        Part Studio), optionally fixed. One undo step. Returns the assembly as get_assembly does."
+        description = "Insert into an assembly a whole Part Studio (one rigid instance of all its parts), \
+        one of its parts (by the name its Parts list shows, or its first name, \"Part 1\"), or another Assembly (a subassembly), at a position (mm; omitted: the origin, so the parts sit where they are in their \
+        Part Studio), optionally fixed; or one on each point of a sketch (on_sketch_points: a sketch of points, patterned \
+        in the sketch for a grid or a ring). One undo step. Returns the assembly as get_assembly does \
+        (on sketch points: how many were inserted and the assembly's instance count)."
     )]
     async fn insert_instance(
         &self,
@@ -807,6 +815,83 @@ impl Cadrs {
         self.call(Call::SetCamMachine(p)).await
     }
 
+    #[tool(
+        description = "A tab's variables. A Part Studio: its Variable features in list order (name, \
+        expr, value, the value with its unit, type, description, the feature's name, any error) and \
+        the Variable Studios' variables it can use; a Variable Studio: its rows (with any error), \
+        the tables it inserts and whether Part Studios can use it. Fields take a variable as #name."
+    )]
+    async fn get_variables(
+        &self,
+        Parameters(p): Parameters<GetVariables>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::GetVariables(p)).await
+    }
+
+    #[tool(
+        description = "Change a variable by name (one undo step): its expr (an expression, or a \
+        number in its type's unit), type or description. In a Part Studio it is a Variable feature \
+        (add_feature's \"Variable\" makes one); in a Variable Studio, a row of its table, added at \
+        the end if there is none of that name. Everything that uses it follows. Returns the tab's \
+        variables as get_variables does."
+    )]
+    async fn set_variable(
+        &self,
+        Parameters(p): Parameters<SetVariable>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::SetVariable(p)).await
+    }
+
+    #[tool(
+        description = "Delete a variable by name (one undo step): a Part Studio's Variable feature, \
+        or a Variable Studio's row. Returns the tab's variables as get_variables does."
+    )]
+    async fn delete_variable(
+        &self,
+        Parameters(p): Parameters<DeleteVariable>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::DeleteVariable(p)).await
+    }
+
+    #[tool(
+        description = "Add an empty Variable Studio tab (name omitted: \"Variable Studio 1\", …) \
+        after the active tab, without making it active. Its variables (set_variable with its \
+        name as `tab`) reach every Part Studio and Assembly of the document as #name."
+    )]
+    async fn add_variable_studio(
+        &self,
+        Parameters(p): Parameters<AddPartStudio>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::AddVariableStudio(p)).await
+    }
+
+    #[tool(
+        description = "Make every Thread feature of a Part Studio cosmetic (cosmetic: true; the \
+        part left plain and the thread drawn on it as a texture at its pitch, quick to rebuild) \
+        or modelled (false; its helical groove cut), one undo step. A single thread is \
+        edit_feature's `cosmetic`. Returns how many threads the studio has and how many are \
+        cosmetic."
+    )]
+    async fn set_threads_cosmetic(
+        &self,
+        Parameters(p): Parameters<SetThreadsCosmetic>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::SetThreadsCosmetic(p)).await
+    }
+
+    #[tool(
+        description = "The feature types add_feature takes (sketches are add_sketch's): each one's \
+        name, the other names it answers to, and its fields. With `type`, that type's fields with \
+        their defaults, the JSON add_feature's `params` are merged over (give only the fields \
+        that differ). Needs no open document."
+    )]
+    async fn list_feature_types(
+        &self,
+        Parameters(p): Parameters<ListFeatureTypes>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::ListFeatureTypes(p)).await
+    }
+
     #[tool(description = "Add a Part Studio tab to the open document and make it the active tab.")]
     async fn add_part_studio(
         &self,
@@ -984,7 +1069,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Change this machine's preferences, as the Preferences dialog's OK does (they are saved): vsync (true: frames wait for the display's refresh; false: drawn as fast as they are made, so get_frame_stats shows what a frame costs); grid (off, crossed, lines); origin (hidden, dot, axes); frame_stats (off, fps, details: the panel at the view's bottom left). Give only what changes; it answers with all the preferences in force."
+        description = "Change this machine's preferences, as the Preferences dialog's OK does (they are saved): vsync (true: frames wait for the display's refresh; false: drawn as fast as they are made, so get_frame_stats shows what a frame costs); grid (off, crossed, lines); origin (hidden, dot, axes); frame_stats (off, fps, details: the panel at the view's bottom left); display_quality (automatic, draft, low, medium, full: how finely a big assembly's parts are drawn). Give only what changes; it answers with all the preferences in force."
     )]
     async fn set_preferences(
         &self,

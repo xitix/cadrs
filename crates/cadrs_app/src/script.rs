@@ -97,6 +97,11 @@
 //!   folder, so its files get their plain names).
 //! - `tab-fixture [N]` (P3E.2): stores and opens a document of N light tabs (60 by default,
 //!   [`crate::tab_folders::fixture`]).
+//! - `bench-assembly <instances> [kinds=<n>] [nest=<n>]` (issue 400, [`crate::bench`]): opens
+//!   an assembly of that many instances of a few small parts; `bench-times` with the same
+//!   arguments prints how long the document's own operations take at that size, opening
+//!   nothing; `bench-studio <parts> [holes=<n>]` opens a Part Studio. `tools/benchmark` runs
+//!   them at growing sizes.
 //! - `scale-fixture [N]` (P3F.3): opens a document of N tabs (40 by default,
 //!   [`cadrs_core::samples::scale::document`]): "Plates", a Part Studio of 250 features and 10
 //!   parts, then small Part Studios and Assemblies.
@@ -163,7 +168,9 @@ impl Plugin for ScriptPlugin {
 
 /// Answers a scenario's `ExpectValue` query from the shown Part Studio's rebuilt parts:
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
-///   `features`: how many features it has;
+///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
+///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
+/// - `selected`: how many things are selected; `undo-steps`: how many steps Ctrl+Z has to go;
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
 ///   tooltip's card (`cadrs_app::tool_details`); it logs their names, and with
 ///   `CADRS_TOOL_DUMP` set prints every button with its tooltip;
@@ -184,6 +191,12 @@ impl Plugin for ScriptPlugin {
 ///   the shown Drawing has, on all its sheets; `dialogs-open`: how many dialogs are open (the
 ///   file picker is one); `library-documents`: how many documents the library has outside
 ///   its trash;
+/// - `view-scale` (mm to the logical pixel), `view-azimuth`, `view-elevation`, `view-roll`
+///   (degrees), `view-focus-x`, `-y`, `-z` (mm): the 3D view, which navigation changes;
+///   `sheet-zoom`, `sheet-center-x`, `-y` a drawing's sheet's view (`cadrs_app_drawing`);
+///   `eda-zoom`, `eda-center-x`, `-y` a schematic's or a layout's (`cadrs_app_eda`);
+/// - `scroll-y pref-page`, `scroll-x toolbar`: how far the UI node with that name, or what it
+///   is scrolled in, is scrolled (logical px);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
@@ -214,6 +227,76 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 })
             })
             .ok_or_else(|| format!("no UI element named {name:?}"));
+    }
+    // What a scripted press did (`tools/benchmark` checks its own steps with these):
+    // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
+    if what == "selected" {
+        return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
+    }
+    // What a big scene draws and holds: `batched`, the parts drawn in batches
+    // ([`crate::part_batches`]); `display-levels`, the batches' seeds that have their coarser
+    // meshes; `batch-triangles`, the triangles the view draws of the batches now;
+    // `mates-unsatisfied`, the mates that don't hold.
+    // `batch-edges`: the pieces of edge the view draws with the batches now (0 where the
+    // batches don't draw their parts' edges).
+    if what == "batch-edges" {
+        let view = crate::part_batches::main_view(world);
+        let batches = world.resource::<crate::part_batches::PartBatches>();
+        return Ok(view.filter(|_| batches.draws_edges()).map_or(0.0, |v| {
+            let scene = batches.scene();
+            scene.edge_pieces(&scene.draws(&v, batches.setting(), batches.coarser())) as f64
+        }));
+    }
+    // `batch-outlined-lines`, `-hovered`, `-selected`: the parts in batches that are outlined
+    // by lines of their own (a few selected, the one under the pointer), and by the batches'
+    // strokes as hovered, as selected (many of them: [`crate::part_batches::Outline`]).
+    if let Some(by) = what.strip_prefix("batch-outlined-") {
+        use crate::part_batches::Outline;
+        let by = match by {
+            "lines" => Outline::Lines,
+            "hovered" => Outline::Hovered,
+            "selected" => Outline::Selected,
+            _ => return Err(format!("no outline named {by}")),
+        };
+        let batches = world.resource::<crate::part_batches::PartBatches>();
+        return Ok(batches.outlined(by) as f64);
+    }
+    if what == "batched" || what == "display-levels" || what == "batch-triangles" {
+        let view = crate::part_batches::main_view(world);
+        let batches = world.resource::<crate::part_batches::PartBatches>();
+        return Ok(match what {
+            "batched" => batches.held() as f64,
+            "display-levels" => batches.with_levels() as f64,
+            _ => view.map_or(0.0, |v| {
+                let scene = batches.scene();
+                scene.triangles(&scene.draws(&v, batches.setting(), batches.coarser())) as f64
+            }),
+        });
+    }
+    // `placements-made`: how many of an assembly's placements have been made into solids of
+    // their own since the app started ([`cadrs_core::parts::PLACEMENTS_MADE`]).
+    if what == "placements-made" {
+        return Ok(
+            cadrs_core::parts::PLACEMENTS_MADE.load(std::sync::atomic::Ordering::Relaxed) as f64,
+        );
+    }
+    // (Measured from the document as it is now, every mate of it: not what the app keeps up
+    // to date as instances move, which is what a run that asks this is checking.)
+    if what == "mates-unsatisfied" {
+        let (flat, solids) = crate::assembly::mate_dialog::model_and_solids(world)
+            .ok_or_else(|| "no assembly is open".to_string())?;
+        return Ok(cadrs_core::assembly::unsatisfied_mates(&flat, &solids).len() as f64);
+    }
+    // `mate-errors`: the mates the app shows as not holding or lost (its list's red rows).
+    if what == "mate-errors" {
+        let e = world.resource::<crate::assembly::mates_list::MateErrors>();
+        return Ok((e.unsatisfied.len() + e.lost.len()) as f64);
+    }
+    if what == "undo-steps" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .map(|d| d.history.undo_len() as f64)
+            .ok_or_else(|| "no document is open".into());
     }
     if what == "tools-without-detail" {
         // (Of the buttons on screen: the other tabs' toolbars are there too, hidden.) A button
@@ -413,6 +496,52 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             .map(|e| e.features().len() as f64)
             .ok_or_else(|| "no Part Studio is shown".into());
     }
+    // `scroll-y pref-page`, `scroll-x toolbar`: how far the UI node with that name, or what it
+    // is scrolled in (the nearest node around it that scrolls that way), is scrolled (logical
+    // px).
+    if let "scroll-x" | "scroll-y" = what {
+        use bevy::ui::OverflowAxis;
+        let name = part.ok_or("which node? `scroll-y pref-page`")?;
+        let mut q = world.query::<(Entity, &Name, &InheritedVisibility)>();
+        let mut at = q
+            .iter(world)
+            .find(|(_, n, vis)| n.as_str() == name && vis.get())
+            .map(|(e, ..)| e);
+        while let Some(e) = at {
+            let scrolls = world.get::<Node>(e).is_some_and(|n| {
+                OverflowAxis::Scroll
+                    == if what == "scroll-x" {
+                        n.overflow.x
+                    } else {
+                        n.overflow.y
+                    }
+            });
+            if scrolls && let Some(p) = world.get::<ScrollPosition>(e) {
+                return Ok(if what == "scroll-x" { p.x } else { p.y } as f64);
+            }
+            at = world.get::<ChildOf>(e).map(|c| c.parent());
+        }
+        return Err(format!("no scrolling node at {name:?}"));
+    }
+    // The 3D view (what navigation changes): `view-scale` (mm to the logical pixel),
+    // `view-azimuth`, `view-elevation`, `view-roll` (degrees), `view-focus-x`, `-y`, `-z`
+    // (the point at the view's middle, mm).
+    if let Some(field) = what.strip_prefix("view-") {
+        let v = world
+            .get_resource::<crate::viewport::ViewportView>()
+            .ok_or("no 3D view is shown")?
+            .view;
+        return match field {
+            "scale" => Ok(v.scale as f64),
+            "azimuth" => Ok(v.azimuth as f64),
+            "elevation" => Ok(v.elevation as f64),
+            "roll" => Ok(v.roll as f64),
+            "focus-x" => Ok(v.focus.x as f64),
+            "focus-y" => Ok(v.focus.y as f64),
+            "focus-z" => Ok(v.focus.z as f64),
+            _ => Err(format!("unknown query {what:?}")),
+        };
+    }
     // The interface's looks: the navigation gizmo's style in force (0 the ball, 1 the Onshape
     // cube, 2 the wire cube), how many parts of the ball and of the cubes are shown, and how
     // icons are drawn (0 coloured, 1 mono).
@@ -424,6 +553,22 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             return Ok(match world.get_resource::<cadrs_ui::IconStyle>() {
                 Some(cadrs_ui::IconStyle::Mono) => 1.0,
                 _ => 0.0,
+            });
+        }
+        // P2P compute as kept: each flag (1 on), how many peers compute for this machine and
+        // how many it computes for, and whether it computes here too.
+        "compute-use" | "compute-provide" | "compute-peers" | "compute-allowed"
+        | "compute-here-too" => {
+            let p = world
+                .resource::<crate::preferences_ui::LocalPreferences>()
+                .0;
+            let flags = crate::feature_flags::flags(world);
+            return Ok(match what {
+                "compute-use" => f64::from(u8::from(flags.p2p_compute_use)),
+                "compute-provide" => f64::from(u8::from(flags.p2p_compute_provide)),
+                "compute-peers" => p.compute.peers.iter().count() as f64,
+                "compute-allowed" => p.compute.allowed.iter().count() as f64,
+                _ => f64::from(u8::from(p.compute.here_too)),
             });
         }
         _ => {}
@@ -459,6 +604,10 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     match what {
         "parts" if part.is_none() => Ok(cache.parts.len() as f64),
         "errors" if part.is_none() => Ok(cache.errors.len() as f64),
+        // #493: the cosmetic threads' textures on the parts (one a thread and part).
+        "thread-textures" if part.is_none() => Ok(world
+            .get_resource::<crate::threads_ui::CosmeticThreads>()
+            .map_or(0, |t| t.shown) as f64),
         "volume" => sum(&|m| m.volume),
         "area" => sum(&|m| m.surface_area),
         "cx" | "cy" | "cz" => {
@@ -474,7 +623,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             Ok(sum(&|m| m.volume * m.center_of_mass[axis])? / v)
         }
         _ => Err(format!(
-            "unknown query {query:?} (parts, errors, features, volume, area, cx, cy, cz)"
+            "unknown query {query:?} (parts, errors, features, thread-textures, volume, area, cx, cy, cz)"
         )),
     }
 }
@@ -633,12 +782,6 @@ fn run_script_commands(
             commands.queue(move |world: &mut World| crate::sheetmetal_p3i9_ui::script(world, &arg));
             continue;
         }
-        // The Variable Studio's table (see [`crate::variable_studio_ui::script`]).
-        if let Some(rest) = m.0.strip_prefix("variable-studio ") {
-            let arg = rest.trim().to_string();
-            commands.queue(move |world: &mut World| crate::variable_studio_ui::script(world, &arg));
-            continue;
-        }
         // P3G.4: the Derived feature's set-ups (see [`crate::derived_ui::script`]).
         if let Some(rest) = m.0.strip_prefix("derived ") {
             let arg = rest.trim().to_string();
@@ -707,22 +850,6 @@ fn run_script_commands(
             commands.queue(move |world: &mut World| part_look(world, &rest));
             continue;
         }
-        // P3F.5 judge: pause a solve once meshed (`off` lets it go on).
-        if let Some(v) = m.0.strip_prefix("sim-hold ") {
-            crate::simulation_ui::SIM_HOLD
-                .store(v.trim() == "on", std::sync::atomic::Ordering::Relaxed);
-            continue;
-        }
-        // P3F.6: pause a final render after N samples (`off` lets it finish).
-        if let Some(n) = m.0.strip_prefix("render-hold ") {
-            let n = n.trim().parse::<u32>().ok();
-            commands.queue(move |world: &mut World| {
-                world
-                    .resource::<crate::render_ui::RenderState>()
-                    .set_hold(n)
-            });
-            continue;
-        }
         if let Some(ms) = m.0.strip_prefix("rebuild-budget ") {
             let budget = ms
                 .trim()
@@ -736,6 +863,73 @@ fn run_script_commands(
         if let Some(rest) = m.0.strip_prefix("tab-fixture") {
             let arg = rest.trim().to_string();
             commands.queue(move |world: &mut World| crate::tab_folders::fixture(world, &arg));
+            continue;
+        }
+        // Issue 400: an assembly of any size, with what the app does with it timed
+        // ([`crate::bench`]).
+        if let Some(args) = m.0.strip_prefix("bench-studio") {
+            let args = args.to_string();
+            commands.queue(move |world: &mut World| {
+                if let Err(e) = crate::bench::studio(world, &args) {
+                    warn!("bench-studio: {e}");
+                }
+            });
+            continue;
+        }
+        if let Some(when) = m.0.strip_prefix("bench-made") {
+            let when = when.trim().to_string();
+            commands.queue(move |world: &mut World| crate::bench::made(world, &when));
+            continue;
+        }
+        // `bench-perspective on|off`: the 3D view in perspective, or back.
+        if let Some(arg) = m.0.strip_prefix("bench-perspective") {
+            let on = arg.trim() != "off";
+            commands.queue(move |world: &mut World| {
+                crate::view_options::set_perspective(world, on);
+            });
+            continue;
+        }
+        if let Some(args) = m.0.strip_prefix("bench-array") {
+            let args = args.to_string();
+            commands.queue(move |world: &mut World| {
+                if let Err(e) = crate::bench::array(world, &args) {
+                    warn!("bench-array: {e}");
+                }
+            });
+            continue;
+        }
+        if let Some(args) = m.0.strip_prefix("bench-export") {
+            let args = args.to_string();
+            commands.queue(move |world: &mut World| {
+                if let Err(e) = crate::bench::export(world, &args) {
+                    warn!("bench-export: {e}");
+                    println!("bench export failed: {e}");
+                }
+            });
+            continue;
+        }
+        if m.0.trim() == "bench-edit" {
+            commands.queue(|world: &mut World| {
+                if let Err(e) = crate::bench::edit(world) {
+                    warn!("bench-edit: {e}");
+                }
+            });
+            continue;
+        }
+        if let Some(args) = m.0.strip_prefix("bench-times") {
+            match crate::bench::parse(args) {
+                Ok(spec) => crate::bench::times(spec),
+                Err(e) => warn!("bench-times: {e}"),
+            }
+            continue;
+        }
+        if let Some(args) = m.0.strip_prefix("bench-assembly") {
+            match crate::bench::parse(args) {
+                Ok(spec) => commands.queue(move |world: &mut World| {
+                    crate::bench::assembly(world, spec);
+                }),
+                Err(e) => warn!("bench-assembly: {e}"),
+            }
             continue;
         }
         if let Some(n) = m.0.strip_prefix("scale-fixture") {
@@ -802,6 +996,28 @@ fn run_script_commands(
                 match cadrs_core::preferences::FrameStatsMode::from_code(&code) {
                     Some(f) => crate::preferences_ui::set_frame_stats(world, f),
                     None => warn!("frame-stats: no mode {code:?}"),
+                }
+            });
+            continue;
+        }
+        // `touchpad-swipe rotate|pan|zoom`, `scroll-device automatic|wheel|touchpad`:
+        // Preferences › Navigation › Touchpad, saved like the dialog's OK.
+        if let Some(code) = m.0.strip_prefix("touchpad-swipe ") {
+            let code = code.trim().to_string();
+            commands.queue(move |world: &mut World| {
+                match cadrs_core::preferences::TouchpadSwipe::from_code(&code) {
+                    Some(s) => crate::preferences_ui::set_touchpad_swipe(world, s),
+                    None => warn!("touchpad-swipe: no choice {code:?}"),
+                }
+            });
+            continue;
+        }
+        if let Some(code) = m.0.strip_prefix("scroll-device ") {
+            let code = code.trim().to_string();
+            commands.queue(move |world: &mut World| {
+                match cadrs_core::preferences::ScrollDevice::from_code(&code) {
+                    Some(d) => crate::preferences_ui::set_scroll_device(world, d),
+                    None => warn!("scroll-device: no choice {code:?}"),
                 }
             });
             continue;
