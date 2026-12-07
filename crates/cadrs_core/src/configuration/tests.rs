@@ -627,3 +627,59 @@ fn a_removed_input_leaves_a_variable_of_its_name_its_readers() {
     assert!(!t.extrude().depth_expr.contains('#'));
     assert_eq!(t.extrude().depth, 24.0);
 }
+
+/// A Checkbox's own `#name` removed: what read it keeps the value it showed, the Checkbox keeps
+/// its columns, a save keeps the removal, and giving the variable back makes `#name` again.
+#[test]
+fn a_checkboxs_variable_is_removed_and_given_back() {
+    let mut t = T::new();
+    let mut c = t.config().clone();
+    let tall = ConfigInput::checkbox("tall", true);
+    let id = tall.id;
+    c.inputs.push(tall);
+    t.run(&EditConfiguration {
+        element: t.ps,
+        configuration: c,
+        label: "Add input".into(),
+    });
+    t.run(&ConnectParameter {
+        element: t.ps,
+        feature: t.ext,
+        slot: "Depth".into(),
+        expr: "10 mm + #tall * 5 mm".into(),
+    });
+    assert_eq!(t.extrude().depth, 15.0);
+    t.run(&ConfigureParameter {
+        element: t.ps,
+        input: id,
+        target: ParamTarget::Suppressed { feature: t.ext },
+        name: None,
+    });
+
+    let mut c = t.config().clone();
+    c.input_mut(id).unwrap().no_variable = true;
+    t.run(&EditConfiguration {
+        element: t.ps,
+        configuration: c,
+        label: "Remove variable".into(),
+    });
+    assert!(!t.config().input(id).unwrap().defines_variable());
+    assert!(!t.config().names().contains(&"tall".to_string()));
+    assert_eq!(t.config().input(id).unwrap().params.len(), 1);
+    assert!(!t.extrude().depth_expr.contains("#tall"));
+    assert_eq!(t.extrude().depth, 15.0);
+    assert!(crate::variables::check(&t.el().active_features(), &t.d.units).is_empty());
+
+    let json = serde_json::to_string(t.config()).unwrap();
+    let back: Configuration = serde_json::from_str(&json).unwrap();
+    assert!(back.input(id).unwrap().no_variable);
+
+    let mut c = t.config().clone();
+    c.input_mut(id).unwrap().no_variable = false;
+    t.run(&EditConfiguration {
+        element: t.ps,
+        configuration: c,
+        label: "Give variable back".into(),
+    });
+    assert!(t.config().names().contains(&"tall".to_string()));
+}

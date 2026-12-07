@@ -160,6 +160,19 @@ impl MateType {
         !matches!(self, MateType::Tangent | MateType::Width)
     }
 
+    /// Which of the target frame's X, Y and Z it holds the first connector's position along; a
+    /// Pin slot's two lie anywhere across its Z, as it turns about it.
+    pub fn held_axes(self) -> [bool; 3] {
+        match self {
+            MateType::Fastened | MateType::Revolute | MateType::PinSlot | MateType::Ball => {
+                [true; 3]
+            }
+            MateType::Slider | MateType::Cylindrical => [true, true, false],
+            MateType::Planar => [false, false, true],
+            MateType::Parallel | MateType::Tangent | MateType::Width => [false; 3],
+        }
+    }
+
     /// Whether it joins two mate connectors (all but Tangent, which takes two entities).
     pub fn uses_connectors(self) -> bool {
         self != MateType::Tangent
@@ -196,6 +209,13 @@ impl MateOffset {
         let mut a = [0.0; 3];
         a[self.axis.min(2) as usize] = 1.0;
         Pose::rotation_about([0.0; 3], a, self.angle).then(&Pose::translation(self.translation))
+    }
+
+    /// Which of its X, Y and Z translations set what a mate of type `t` holds, turned as it is
+    /// (#556); the others only move the zero its free motions are measured from.
+    pub fn held(&self, t: MateType) -> [bool; 3] {
+        let (r, held) = (self.pose().rotation, t.held_axes());
+        std::array::from_fn(|k| (0..3).any(|j| held[j] && r[k][j].abs() > 1e-9))
     }
 }
 

@@ -316,17 +316,17 @@ fn rounded_shell_keeps_a_thin_fin_solid() {
         20.0 * 10.0 * 10.0 + 2.0 * 5.0 * 10.0 - (17.0 * 7.0 + strip) * 8.5,
         1e-9,
     );
-    // Sharp, the walls can't be made: an error.
-    let err = k
-        .shell_with(
-            b,
-            &ShellSpec {
-                sharp: true,
-                ..spec
-            },
-        )
-        .unwrap_err();
-    assert!(err.to_string().contains("reduce the thickness"), "{err}");
+    // Sharp, the fin stays solid too and the cavity's ceiling runs flat under it: 17 x 7.
+    let sharp = ShellSpec {
+        sharp: true,
+        ..spec
+    };
+    let out = one(k.shell_with(b, &sharp).unwrap());
+    close(
+        volume(&k, out),
+        20.0 * 10.0 * 10.0 + 2.0 * 5.0 * 10.0 - 17.0 * 7.0 * 8.5,
+        1e-9,
+    );
 }
 
 /// OCCT's compshape A1 (its reference volume is the input's own): a 100-cube with a 10 × 10 lip
@@ -2538,4 +2538,57 @@ fn a_sharp_offset_past_a_slots_width_closes_it() {
     assert!(b.check().is_empty(), "{:?}", b.check());
     assert_eq!(b.faces.len(), 6, "the slot is gone");
     close(volume(&k, out), 23.0 * 13.0 * 13.0, 1e-9);
+}
+
+/// An outward shell of a loft from a circle to a rectangle: the moved sides meet
+/// along new curves, whose gap to their p-curves is largest between the nine points their
+/// tolerance was measured at, so the body failed its own check.
+#[test]
+fn outward_shell_of_a_circle_to_rectangle_loft() {
+    let mut k = NativeKernel::new();
+    let section = |z: f64, outer: Loop| {
+        let mut plane = Plane::top();
+        plane.origin.z = z;
+        LoftSection::Profile(Profile::new(
+            plane,
+            vec![Region {
+                outer,
+                holes: vec![],
+                source: None,
+            }],
+        ))
+    };
+    let end = || LoftEnd {
+        condition: LoftCondition::Default,
+        magnitude: 1.0,
+    };
+    let (x, y) = (30.2578, 27.336);
+    let loft = one(k
+        .loft_with(&LoftSpec {
+            body: BodyKind::Solid,
+            sections: vec![
+                section(0.0, circle((0.0, 0.0), 26.664)),
+                section(60.0, polygon(&[(-x, -y), (x, -y), (x, y), (-x, y)])),
+            ],
+            start: end(),
+            end: end(),
+            source: 0,
+        })
+        .unwrap());
+    let top = face_at(&k, loft, Vector3::z(), 60.0);
+    let wall = k.mass_properties(loft).unwrap().surface_area - 4.0 * x * y;
+    for thickness in [0.5, 2.0] {
+        let spec = ShellSpec {
+            remove: vec![top],
+            thickness,
+            outward: true,
+            hollow: false,
+            sharp: true,
+            nothing_hollowed: Default::default(),
+        };
+        let out = one(k.shell_with(loft, &spec).unwrap());
+        // Its area by the thickness, and a little more where the walls curve and meet.
+        let share = volume(&k, out) / (wall * thickness);
+        assert!((1.0..1.1).contains(&share), "{thickness}: {share}");
+    }
 }

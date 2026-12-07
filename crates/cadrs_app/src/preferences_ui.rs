@@ -44,6 +44,7 @@ impl Plugin for PreferencesPlugin {
                 (
                     ui_scale_keys,
                     apply_ui_scale,
+                    apply_toolbar_rows,
                     apply_vsync,
                     apply_language,
                     apply_icon_style,
@@ -51,6 +52,7 @@ impl Plugin for PreferencesPlugin {
                 ),
             );
         crate::preferences_dialog::plugin(app);
+        crate::part_numbering::plugin(app);
     }
 }
 
@@ -99,11 +101,15 @@ impl LocalPreferences {
 
 fn load_preferences(
     store: Option<Res<DocumentStore>>,
+    run_toolbar: Option<Res<RunToolbarStyle>>,
     mut prefs: ResMut<LocalPreferences>,
     mut appearance: ResMut<cadrs_ui::Appearance>,
 ) {
     if let Some(store) = store {
         prefs.0 = Preferences::load(store.0.root());
+    }
+    if let Some(style) = run_toolbar {
+        prefs.0.toolbar_style = style.0;
     }
     // Before the first window is made (a document opened at start builds it in Startup).
     cadrs_ui::i18n::set_language(prefs.0.language.code());
@@ -147,6 +153,44 @@ fn save_color_scheme(world: &mut World) {
     save(world);
 }
 
+/// The toolbar style a run starts with, whatever its preferences say: a scenario's, whose steps
+/// click tools that a toolbar with labels keeps in its groups' menus (it can still choose the
+/// other in Preferences).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct RunToolbarStyle(pub cadrs_core::preferences::ToolbarStyle);
+
+/// The toolbar has the preferred style and number of rows.
+fn apply_toolbar_rows(
+    prefs: Res<LocalPreferences>,
+    mut rows: ResMut<cadrs_ui::ToolbarRows>,
+    mut labels: ResMut<cadrs_ui::ToolbarLabels>,
+    mut theme: ResMut<cadrs_ui::Theme>,
+) {
+    if theme.show_shortcuts != prefs.0.show_shortcuts {
+        theme.show_shortcuts = prefs.0.show_shortcuts;
+    }
+    use cadrs_core::preferences::ToolbarStyle;
+    rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
+    labels.set_if_neq(cadrs_ui::ToolbarLabels(
+        prefs.0.toolbar_style == ToolbarStyle::Labels,
+    ));
+}
+
+/// A window narrower than this (logical px at the display's own scale: a phone held upright)
+/// draws the interface at [`NARROW_SCALE`] of the preferred size, so more of the toolbar fits
+/// across it (issue #545).
+const NARROW_WIDTH: f32 = 480.0;
+const NARROW_SCALE: f32 = 0.85;
+
+/// [`NARROW_SCALE`] for a window `physical` pixels wide on a display of scale `base`, else 1.
+fn narrow_scale(physical: u32, base: f32) -> f32 {
+    if physical > 0 && (physical as f32) / base.max(0.1) < NARROW_WIDTH {
+        NARROW_SCALE
+    } else {
+        1.0
+    }
+}
+
 /// Draws the interface at the preferred size (issue #12): the window's scale factor is the
 /// display's own times the preference, so text, panels and the view's handles grow together and
 /// pointer positions stay in the same units as the layout.
@@ -156,24 +200,21 @@ fn apply_ui_scale(
     mut applied: Local<Option<f32>>,
     mut original: Local<Option<Option<f32>>>,
 ) {
-    let k = prefs.0.ui_scale_factor();
-    if *applied == Some(k) {
-        return;
-    }
     let Ok(mut w) = windows.single_mut() else {
         return;
     };
     // The window's own override (a scenario replay's 1.0) is what 100% puts back.
     let own = *original.get_or_insert(w.resolution.scale_factor_override());
+    let base = own.unwrap_or(w.resolution.base_scale_factor());
+    let k = prefs.0.ui_scale_factor() * narrow_scale(w.resolution.physical_width(), base);
+    if *applied == Some(k) {
+        return;
+    }
     if applied.is_none() && k == 1.0 {
         *applied = Some(k);
         return;
     }
-    let want = if k == 1.0 {
-        own
-    } else {
-        Some(own.unwrap_or(w.resolution.base_scale_factor()) * k)
-    };
+    let want = if k == 1.0 { own } else { Some(base * k) };
     w.resolution.set_scale_factor_override(want);
     *applied = Some(k);
 }
@@ -326,16 +367,6 @@ pub fn set_last_slicer(world: &mut World, id: u8) {
     let prefs = &mut world.resource_mut::<LocalPreferences>().0;
     if prefs.last_slicer != Some(id) {
         prefs.last_slicer = Some(id);
-        save(world);
-    }
-}
-
-/// Remembers the tool picked from the toolbar's Fillet and Chamfer button, which the button
-/// starts and shows from then on.
-pub fn set_edge_tool(world: &mut World, tool: cadrs_core::preferences::EdgeTool) {
-    let prefs = &mut world.resource_mut::<LocalPreferences>().0;
-    if prefs.edge_tool != tool {
-        prefs.edge_tool = tool;
         save(world);
     }
 }

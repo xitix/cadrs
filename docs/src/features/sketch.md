@@ -38,6 +38,10 @@ Besides the plane, the dialog has four options:
 The display options are remembered from one sketch to the next, except **Show expressions**,
 which starts off each time.
 
+Under the options, a status line says how well the sketch is
+[defined](#fully-and-under-defined-geometry): **Fully defined**, or **Under defined** with the
+degrees of freedom that are left.
+
 At the bottom of the dialog, the diagnostics button opens the
 [Profile inspector and Constraint manager](#checking-a-sketch). When you edit a sketch that isn't
 the last feature, **Final** shows the Part Studio's final result while you work.
@@ -143,7 +147,8 @@ at the original until it has a count: drag that arrow (a copy follows the pointe
 pattern's arrow is dragged round the centre to set the angle.
 
 <kbd>Esc</kbd> leaves the active tool; pressed again, it clears the selection. It never leaves
-the sketch itself.
+the sketch itself. With a tool active, a right-click in the view does what <kbd>Esc</kbd> does,
+so a tool can be left with the mouse alone; with no tool it opens a menu.
 
 ## Construction geometry
 
@@ -183,8 +188,20 @@ is drawn as a square instead of a round dot. Click a glyph to select it, then pr
 <kbd>Delete</kbd>, or right-click it for its menu. Hovering a glyph highlights the geometry it
 holds.
 
-Constraints can also refer to geometry outside the sketch: with a constraint tool, you can pick
-a part's corner as if it were a sketch point.
+Constraints can also refer to geometry outside the sketch, without **Use**. With a constraint
+tool active, pick another sketch's point (a line's end, a centre, a sketch point) or a part's
+corner as if it were a sketch point, and another sketch's curve or a part's edge as if it were
+a curve of the sketch: make a point coincident with another sketch's point, a line parallel to
+a part's edge, a circle concentric with another sketch's circle. What you pick is taken where
+it projects onto the sketch plane, and the sketch follows it when its source changes. A point
+comes in as a point on its own; a curve comes in as a construction curve. Both carry a link
+glyph, and the Constraint manager lists them under **External**. The **Dimension** tool
+measures to the same points and curves, and while you draw, the cursor snaps to another
+sketch's points and curves, so a line can start on another sketch's end point in one click.
+
+Only sketches and parts made before the sketch can be picked, and a sketch that a feature has
+used up (hidden in the view) is left out: show it first. If the source of a reference is
+deleted, its link shows an error and the geometry stays where it was.
 
 ## Dimensions
 
@@ -201,6 +218,11 @@ pointer; click to place it. What it measures depends on the picks:
   side of the circle you clicked;
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
   revolve about that line will have.
+
+A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
+the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
+corner. For two lines that never met, place a **Point** and make it **Coincident** with each
+line.
 
 Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and the geometry
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit
@@ -224,6 +246,11 @@ Geometry is coloured by how well its constraints and dimensions pin it down:
 - **blue:** under-defined: it can still move;
 - **black:** fully defined;
 - **red:** part of a conflict.
+
+The sketch dialog says the same of the whole sketch: **Fully defined** once nothing can move,
+**Under defined: 3 degrees of freedom** while three independent movements are left (a free point
+has two, a free circle three: its centre and its radius), and **Over defined** when constraints
+conflict. A sketch need not be fully defined to be used.
 
 When constraints conflict, the sketch shows "Some constraints are not applicable to the current
 geometry and have not been solved." and its row in the feature list turns red. Undo the last

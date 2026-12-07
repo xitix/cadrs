@@ -180,8 +180,10 @@ impl Plugin for ScriptPlugin {
 ///   points of the sketch being edited (a circle's point is its centre);
 /// - `volume` (mm³), `area` (mm²): of all its parts together, or of one: `volume Part 1`;
 /// - `cx`, `cy`, `cz` (mm): the centre of mass of all its parts, or of one: `cz Part 1`;
-/// - `sketch-curves`, `sketch-circles`, `sketch-patterns`, `sketch-constraints`: how many
-///   curves, circles, sketch patterns (#346) and constraints the sketch being edited has;
+/// - `sketch-curves`, `sketch-circles`, `sketch-patterns`, `sketch-constraints`,
+///   `sketch-dimensions`: how many curves, circles, sketch patterns (#346), constraints and
+///   dimensions the sketch being edited has;
+/// - `drawing-dimension 1`: what the shown Drawing's first dimension measures;
 /// - `section-ax A` and the like: a drawing section's cutting line (the Drawing tab's,
 ///   `cadrs_app_drawing`);
 /// - `sheet-scale`, `views-at-scale 1:3`: a drawing's first sheet's scale as a factor, and how
@@ -197,18 +199,36 @@ impl Plugin for ScriptPlugin {
 ///   `eda-zoom`, `eda-center-x`, `-y` a schematic's or a layout's (`cadrs_app_eda`);
 /// - `scroll-y pref-page`, `scroll-x toolbar`: how far the UI node with that name, or what it
 ///   is scrolled in, is scrolled (logical px);
+/// - `inside search-tools toolbar`: 1 while the shown UI node of the first name is somewhere in
+///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
+/// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
 ///   item rows the menu that has the keys (the deepest open one) displays, narrowed or not
 ///   (0 with no menu open); `menu-no-match-shown`: 1 while that menu displays its "No matches"
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
+/// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
+///   `cursor-badge`: 1 while any is (#547);
+/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
         None => (query.trim(), None),
     };
+    if what == "cursor-badge" {
+        let shown = cadrs_ui::cursor::badge_shown(world);
+        return Ok(f64::from(match part {
+            Some(icon) => shown.as_deref() == Some(icon),
+            None => shown.is_some(),
+        }));
+    }
+    if what == "ui-named" {
+        let name = part.ok_or("ui-named takes a UI element's name")?;
+        let mut q = world.query::<&Name>();
+        return Ok(q.iter(world).filter(|n| n.as_str() == name).count() as f64);
+    }
     if what == "hover-look" {
         let name = part.ok_or("hover-look takes a UI element's name")?;
         let mut q = world.query::<(
@@ -265,7 +285,10 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let view = crate::part_batches::main_view(world);
         let batches = world.resource::<crate::part_batches::PartBatches>();
         return Ok(match what {
-            "batched" => batches.held() as f64,
+            "batched" => {
+                let cache = world.resource::<crate::parts::PartCache>();
+                (batches.held() + batches.held_in_groups(cache)) as f64
+            }
             "display-levels" => batches.with_levels() as f64,
             _ => view.map_or(0.0, |v| {
                 let scene = batches.scene();
@@ -380,7 +403,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         }
         .ok_or_else(|| "the sketch has no points".into());
     }
-    if let "sketch-curves" | "sketch-circles" | "sketch-patterns" | "sketch-constraints" = what {
+    if let "sketch-curves" | "sketch-circles" | "sketch-patterns" | "sketch-constraints"
+    | "sketch-dimensions" = what
+    {
         let s = crate::sketch_tools::session_sketch(
             world.get_resource::<SketchSession>(),
             world.get_resource::<ActiveDocument>(),
@@ -389,6 +414,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         return Ok(match what {
             "sketch-curves" => s.curves.len(),
             "sketch-constraints" => s.constraints.len(),
+            "sketch-dimensions" => s.dimensions.len(),
             "sketch-circles" => s
                 .curves
                 .values()
@@ -396,6 +422,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .count(),
             _ => s.patterns.len(),
         } as f64);
+    }
+    if what == "dialogs-folded" {
+        return Ok(world.resource::<cadrs_ui::CollapsedDialogs>().0.len() as f64);
     }
     if let "menus-open" | "menu-typed" = what {
         let mut q = world.query_filtered::<&cadrs_ui::MenuNav, With<cadrs_ui::menu::MenuPopup>>();
@@ -523,6 +552,25 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         }
         return Err(format!("no scrolling node at {name:?}"));
     }
+    if what == "inside" {
+        let (name, around) = part
+            .and_then(|p| p.split_once(' '))
+            .ok_or("which nodes? `inside search-tools toolbar`")?;
+        let mut q = world.query::<(Entity, &Name, &InheritedVisibility)>();
+        let node = q
+            .iter(world)
+            .find(|(_, n, vis)| n.as_str() == name && vis.get())
+            .map(|(e, ..)| e)
+            .ok_or_else(|| format!("no UI element named {name:?} is shown"))?;
+        let mut at = world.get::<ChildOf>(node).map(|c| c.parent());
+        while let Some(e) = at {
+            if world.get::<Name>(e).is_some_and(|n| n.as_str() == around) {
+                return Ok(1.0);
+            }
+            at = world.get::<ChildOf>(e).map(|c| c.parent());
+        }
+        return Ok(0.0);
+    }
     // The 3D view (what navigation changes): `view-scale` (mm to the logical pixel),
     // `view-azimuth`, `view-elevation`, `view-roll` (degrees), `view-focus-x`, `-y`, `-z`
     // (the point at the view's middle, mm).
@@ -546,6 +594,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     // cube, 2 the wire cube), how many parts of the ball and of the cubes are shown, and how
     // icons are drawn (0 coloured, 1 mono).
     match what {
+        // The 3D sketch being edited: "sketch3d curves", "sketch3d selected", and a coordinate
+        // of the last point of its last curve ("sketch3d x").
+        "sketch3d" => return crate::sketch3d_mode::value(world, part.unwrap_or_default()),
         "gizmo" => return Ok(crate::view_cube::shown_style(world) as f64),
         "gizmo-ball-parts" => return Ok(crate::view_cube::shown_parts(world).0 as f64),
         "gizmo-cube-parts" => return Ok(crate::view_cube::shown_parts(world).1 as f64),
@@ -602,7 +653,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         parts.iter().map(|p| mass(p).map(|m| f(&m))).sum()
     };
     match what {
-        "parts" if part.is_none() => Ok(cache.parts.len() as f64),
+        "parts" if part.is_none() => Ok(cache.shown_count() as f64),
         "errors" if part.is_none() => Ok(cache.errors.len() as f64),
         // #493: the cosmetic threads' textures on the parts (one a thread and part).
         "thread-textures" if part.is_none() => Ok(world
@@ -2261,7 +2312,10 @@ fn write_step(path: &str, sample: cadrs_core::samples::StepFixture) {
             if let Some(dir) = path.parent() {
                 let _ = cadrs_fs::create_dir_all(dir);
             }
-            if let Err(e) = cadrs_fs::write(&path, b) {
+            // Scenarios run side by side write and read the same fixture: renamed into place,
+            // none reads it half written.
+            let part = path.with_extension(format!("{}.tmp", std::process::id()));
+            if let Err(e) = cadrs_fs::write(&part, b).and_then(|_| cadrs_fs::rename(&part, &path)) {
                 warn!("step-fixture {}: {e}", path.display());
             }
         }

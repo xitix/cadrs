@@ -331,7 +331,7 @@ pub struct SetPreferences {
     pub scroll_device: Option<String>,
 }
 
-/// Renames a part and/or sets its colour.
+/// Renames a part, sets its colour, hides or shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SetPart {
     /// The part's current name ("Part 3"), as get_document lists it.
@@ -345,6 +345,12 @@ pub struct SetPart {
     /// Its opacity, 0-255 (255: opaque, the default); with `color`.
     #[serde(default)]
     pub alpha: Option<u8>,
+    /// Faces of the part to colour instead of all of it: their `ref`s as list_faces gives them.
+    #[serde(default)]
+    pub faces: Option<Vec<serde_json::Value>>,
+    /// Hide it (true) or show it again (false), as its eye in the parts list does.
+    #[serde(default)]
+    pub hidden: Option<bool>,
     /// The Part Studio tab's name; omitted: the active tab.
     #[serde(default)]
     pub part_studio: Option<String>,
@@ -608,8 +614,9 @@ pub struct AddAnnotation {
     /// The annotation as the drawing file stores it, e.g. {"Dimension": {"kind": {"Distance":
     /// {"a": <pick>, "b": <pick>, "orient": "Horizontal"}}, "text": [x, y]}} or {"Dimension":
     /// {"kind": {"Diameter": <edge ref>}, "text": [x, y]}}. A pick is {"Edge": <edge ref>} or
-    /// {"Point": {"edge": <edge ref>, "of": "End" | "Mid" | "Center", "hint": [x, y]}} (the end
-    /// nearest the hint); an edge ref is the "ref" that list_edges gives. Positions are view 2D
+    /// {"Point": {"edge": <edge ref>, "of": "End" | "Mid" | "Center" | {"Sharp": <edge
+    /// ref>}, "hint": [x, y]}} (the end nearest the hint; Sharp is where the two straight edges
+    /// would meet); an edge ref is the "ref" that list_edges gives. Positions are view 2D
     /// in model mm (x right, y up from the model origin), before the view's scale. Orient:
     /// "Horizontal", "Vertical" or "Aligned". Also {"Centermark": <edge ref>}, {"HoleCallout":
     /// {"edge": <edge ref>, "text": [x, y], "prefix": "4x"}}, {"CircleCenterline": {"ThreePoints":
@@ -1013,6 +1020,29 @@ pub struct MoveInstance {
     /// origin; default false.
     #[serde(default)]
     pub relative: bool,
+}
+
+/// Drags a part of an assembly as the pointer does.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DragPart {
+    /// The Assembly tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub assembly: Option<String>,
+    /// The top-level instance's name ("AR4 <3>", as get_assembly lists it) or id.
+    pub instance: String,
+    /// For a subassembly instance, the part dragged: its instance's name in the subassembly's
+    /// tab ("J2 Arm <1>"); omitted: the instance itself.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// The point grabbed, [x, y, z] in mm in the assembly's coordinates; omitted: the part's
+    /// origin.
+    #[serde(default)]
+    pub grab: Option<[f64; 3]>,
+    /// Where the grabbed point is pulled to, [x, y, z] in mm.
+    pub to: [f64; 3],
+    /// In how many steps along the straight line (frames of a drag); default 10.
+    #[serde(default)]
+    pub steps: Option<u32>,
 }
 
 /// Instances of an assembly, by name.

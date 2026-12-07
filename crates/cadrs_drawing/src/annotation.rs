@@ -99,7 +99,7 @@ pub enum HoleEnd {
     UpToEntity,
 }
 
-/// A Hole feature's spec, as a callout shows it (lengths in mm).
+/// A Hole feature's spec or a Thread feature's thread, as a callout shows it (lengths in mm).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HoleInfo {
     pub diameter: f64,
@@ -111,6 +111,9 @@ pub struct HoleInfo {
     pub csink: Option<(f64, f64)>,
     /// A tapped hole's thread ("1/4-20 UNC") and thread depth.
     pub thread: Option<(String, f64)>,
+    /// A thread on a shaft (#554): `Through` is its whole length, else `thread`'s depth of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
 }
 
 /// A tapped hole's thread as views draw it (P3C.8, Show threads): lengths in mm, model
@@ -149,6 +152,10 @@ pub trait ViewModel {
     fn model_edge(&self, name: &EdgeName) -> Option<&ModelEdge>;
     /// The Hole feature with this id (a face name's `op`).
     fn hole(&self, feature: &Uuid) -> Option<&HoleInfo>;
+    /// The callout of the Thread feature on this cylindrical face (#554).
+    fn threaded(&self, _face: &FaceName) -> Option<&HoleInfo> {
+        None
+    }
     /// The cut faces of a section or broken-out view (P3C.8): closed loops in the view's 2D
     /// frame, outer loops counter-clockwise and holes clockwise.
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
@@ -193,6 +200,7 @@ pub struct ModelData {
     pub hatch: Vec<Vec<[f64; 2]>>,
     pub threads: Vec<ThreadInfo>,
     pub chamfers: HashMap<Uuid, ChamferInfo>,
+    pub threaded: HashMap<FaceName, HoleInfo>,
 }
 
 impl ViewModel for ModelData {
@@ -204,6 +212,9 @@ impl ViewModel for ModelData {
     }
     fn hole(&self, feature: &Uuid) -> Option<&HoleInfo> {
         self.holes.get(feature)
+    }
+    fn threaded(&self, face: &FaceName) -> Option<&HoleInfo> {
+        self.threaded.get(face)
     }
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
         &self.hatch
@@ -605,7 +616,7 @@ impl EdgeRef {
 }
 
 /// Which point of an edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PointOf {
     /// A circle's or arc's centre.
     Center,
@@ -613,6 +624,8 @@ pub enum PointOf {
     Mid,
     /// The end nearest the hint.
     End,
+    /// The virtual sharp: where the edge and this one, both straight, would meet.
+    Sharp(EdgeRef),
 }
 
 /// A point of an edge.
@@ -622,6 +635,17 @@ pub struct PointRef {
     pub of: PointOf,
     /// Where it was when picked (view 2D): picks the end.
     pub hint: P2,
+}
+
+impl PointRef {
+    /// The edges the point is on: its own, and a virtual sharp's other one.
+    pub fn edges(&self) -> impl Iterator<Item = &EdgeRef> {
+        let other = match &self.of {
+            PointOf::Sharp(b) => Some(b),
+            _ => None,
+        };
+        std::iter::once(&self.edge).chain(other)
+    }
 }
 
 /// What a tool picked: a point, or a whole edge.
@@ -636,6 +660,14 @@ impl Pick {
         match self {
             Pick::Point(p) => &p.edge,
             Pick::Edge(e) => e,
+        }
+    }
+
+    /// Every edge the pick refers to (a virtual sharp has two).
+    pub fn edges(&self) -> Vec<&EdgeRef> {
+        match self {
+            Pick::Point(p) => p.edges().collect(),
+            Pick::Edge(e) => vec![e],
         }
     }
 }
@@ -694,6 +726,17 @@ pub fn resolve(view: &View, m: &dyn ViewModel, r: &EdgeRef) -> Resolved {
 /// A point reference's current position (view 2D).
 pub fn resolve_point(view: &View, m: &dyn ViewModel, p: &PointRef) -> Option<(P2, bool)> {
     let r = resolve(view, m, &p.edge);
+    if let PointOf::Sharp(b) = &p.of {
+        let rb = resolve(view, m, b);
+        // With either edge gone the sharp stays where it last was, whatever the other does.
+        let (sa, sb) = if r.found && rb.found {
+            (r.shape, rb.shape)
+        } else {
+            (p.edge.shape, b.shape)
+        };
+        let at = intersect(sa.line()?, sb.line()?)?;
+        return Some((at, r.from_model && rb.from_model));
+    }
     let at = match (p.of, r.shape) {
         (PointOf::Center, Shape::Circle { center, .. }) => center,
         (PointOf::Mid, Shape::Line { a, b }) => lerp(a, b, 0.5),
@@ -1412,6 +1455,8 @@ fn merge_lines(lines: Vec<Vec<Run>>) -> Vec<Vec<Run>> {
 pub fn hole_text(style: &DrawingStyle, h: &HoleInfo, prefix: &str) -> TextBlock {
     let l = |v: f64| style.format_length(v);
     let main = match (&h.thread, h.end) {
+        (Some((t, _)), HoleEnd::Through) if h.external => t.clone(),
+        (Some((t, d)), _) if h.external => format!("{t} x {}", l(*d)),
         (Some((t, _)), HoleEnd::Through) => format!("{t} THRU"),
         (Some((t, d)), _) => format!("{t} ↧{}", l(*d)),
         (None, HoleEnd::Through) => format!("Ø{} THRU", l(h.diameter)),
@@ -1438,14 +1483,18 @@ pub fn hole_text(style: &DrawingStyle, h: &HoleInfo, prefix: &str) -> TextBlock 
     TextBlock { lines }
 }
 
-/// The hole feature an edge belongs to: the first of its faces made by a Hole feature.
+/// The hole or thread an edge belongs to: the first of its faces a Thread feature is on, else
+/// the first made by a Hole feature.
 pub fn hole_of<'a>(m: &'a dyn ViewModel, e: &EdgeRef) -> Option<&'a HoleInfo> {
     let faces: Vec<&FaceName> = match (&e.edge, &e.face) {
         (Some(n), _) => n.faces.iter().collect(),
         (None, Some(f)) => vec![f],
         _ => Vec::new(),
     };
-    faces.into_iter().find_map(|f| m.hole(&f.op))
+    faces
+        .iter()
+        .find_map(|f| m.threaded(f))
+        .or_else(|| faces.iter().find_map(|f| m.hole(&f.op)))
 }
 
 /// The text a dimension shows now, with its value.
@@ -1671,6 +1720,8 @@ struct Sizes {
     beyond: f64,
     mark: f64,
     extension: f64,
+    /// Dimension text sits above an unbroken dimension line.
+    above: bool,
 }
 
 impl Sizes {
@@ -1682,6 +1733,7 @@ impl Sizes {
             beyond: style.extension_beyond,
             mark: style.centermark_size,
             extension: style.centerline_extension,
+            above: style.dim_text_position == crate::style::DimTextPosition::Above,
         }
     }
 }
@@ -1771,8 +1823,9 @@ pub fn annotation_graphics(
             g.grips.push((e1, GripKind::End(1)));
             match &cl.kind {
                 CenterlineKind::Points { a, b } => {
-                    attach(&mut g, &a.edge);
-                    attach(&mut g, &b.edge);
+                    for e in a.edges().chain(b.edges()) {
+                        attach(&mut g, e);
+                    }
                 }
                 CenterlineKind::Lines { a, b } => {
                     attach(&mut g, a);
@@ -1873,8 +1926,9 @@ pub fn annotation_graphics(
                         seg(l.seg1),
                         seg(l.seg2),
                     );
-                    attach(&mut g, a.edge());
-                    attach(&mut g, b.edge());
+                    for e in [a.edges(), b.edges()].concat() {
+                        attach(&mut g, e);
+                    }
                 }
                 DimKind::Angle { a, b } => {
                     let AngleRays {
@@ -1963,27 +2017,29 @@ pub fn edge_refs(a: &AnnotationKind) -> Vec<&EdgeRef> {
     match a {
         AnnotationKind::Centermark(e) => vec![e],
         AnnotationKind::Centerline(cl) => match &cl.kind {
-            CenterlineKind::Points { a, b } => vec![&a.edge, &b.edge],
+            CenterlineKind::Points { a, b } => a.edges().chain(b.edges()).collect(),
             CenterlineKind::Lines { a, b } => vec![a, b],
         },
         AnnotationKind::CircleCenterline(CircleCenterline::ThreePoints(p)) => {
-            p.iter().map(|p| &p.edge).collect()
+            p.iter().flat_map(|p| p.edges()).collect()
         }
         AnnotationKind::CircleCenterline(CircleCenterline::CenterPoint { center, on }) => {
-            vec![&center.edge, &on.edge]
+            center.edges().chain(on.edges()).collect()
         }
         AnnotationKind::VirtualSharp { a, b } => vec![a, b],
         AnnotationKind::Dimension(d) => match &d.kind {
             DimKind::Diameter(e) | DimKind::Radius(e) => vec![e],
-            DimKind::Distance { a, b, .. } => vec![a.edge(), b.edge()],
+            DimKind::Distance { a, b, .. } => [a.edges(), b.edges()].concat(),
             DimKind::Angle { a, b } => vec![a, b],
         },
         AnnotationKind::HoleCallout(hc) => vec![&hc.edge],
-        AnnotationKind::Baseline(b) => std::iter::once(b.base.edge())
-            .chain(b.targets.iter().map(|t| t.edge()))
+        AnnotationKind::Baseline(b) => std::iter::once(&b.base)
+            .chain(&b.targets)
+            .flat_map(|t| t.edges())
             .collect(),
-        AnnotationKind::Ordinate(o) => std::iter::once(&o.origin.edge)
-            .chain(o.points.iter().map(|p| &p.edge))
+        AnnotationKind::Ordinate(o) => std::iter::once(&o.origin)
+            .chain(&o.points)
+            .flat_map(|p| p.edges())
             .collect(),
         AnnotationKind::ChamferDim(c) => vec![&c.edge],
         AnnotationKind::ArcLength(a) => vec![&a.edge],
@@ -1996,7 +2052,7 @@ pub fn edge_refs(a: &AnnotationKind) -> Vec<&EdgeRef> {
 }
 
 /// Whether the annotation dangles (D13.3): one of its references no longer resolves, or a hole
-/// callout's hole feature is gone.
+/// callout's hole feature or thread is gone.
 pub fn is_dangling(view: &View, m: &dyn ViewModel, a: &Annotation) -> bool {
     if edge_refs(&a.kind)
         .into_iter()
@@ -2084,6 +2140,11 @@ fn label_extent(half: P2, dir: P2, gap: f64) -> f64 {
     to_edge + gap
 }
 
+/// How far a label's box reaches from its centre along `dir`.
+fn box_reach(half: P2, dir: P2) -> f64 {
+    dir[0].abs() * half[0] + dir[1].abs() * half[1]
+}
+
 /// The extension line from `p` (on the geometry, or the nearest end of the segment `seg`) to
 /// `to` on the dimension line.
 fn extension(g: &mut AnnGraphics, sz: &Sizes, p: P2, to: P2) {
@@ -2122,9 +2183,19 @@ fn linear_graphics(
             -1.0
         };
         add(t, mul(tn, side * (half[0] + 0.8)))
+    } else if sz.above {
+        // Under the text; left of it where the line is vertical.
+        let down = if tn[1] > 1e-9 || (tn[1].abs() <= 1e-9 && tn[0] < 0.0) {
+            mul(tn, -1.0)
+        } else {
+            tn
+        };
+        add(t, mul(down, box_reach(half, tn) + 0.8))
     } else {
         t
     };
+    // The line runs past the text unbroken.
+    let clear = beside || sz.above;
     // The dimension line, along u.
     let d1 = add(p1, mul(tn, dot(sub(line_at, p1), tn)));
     let d2 = add(p2, mul(tn, dot(sub(line_at, p2), tn)));
@@ -2135,20 +2206,26 @@ fn linear_graphics(
     let l = dist(d1, d2);
     let dir = if l < 1e-9 { u } else { unit(sub(d2, d1)) };
     let tpos = dot(sub(t, d1), dir);
-    let e = if beside {
+    let e = if clear {
         0.0
     } else {
         label_extent(half, dir, 0.8)
     };
     // Arrows inside when they and the text (if it sits between them) fit; else outside.
-    let text_between = !beside && tpos > 0.0 && tpos < l;
+    let text_between = !clear && tpos > 0.0 && tpos < l;
     let inside = l >= 2.0 * sz.arrow + 1.0 && (!text_between || l >= 2.0 * e + 2.0 * sz.arrow);
+    // A text above the line has the line under all of it.
+    let under = if sz.above && !beside {
+        box_reach(half, dir)
+    } else {
+        -e
+    };
     let (lo, hi) = if inside {
-        ((tpos + e).min(0.0), (tpos - e).max(l))
+        ((tpos - under).min(0.0), (tpos + under).max(l))
     } else {
         (
-            (tpos + e).min(-2.0 * sz.arrow),
-            (tpos - e).max(l + 2.0 * sz.arrow),
+            (tpos - under).min(-2.0 * sz.arrow),
+            (tpos + under).max(l + 2.0 * sz.arrow),
         )
     };
     let at = |s: f64| add(d1, mul(dir, s));
@@ -2189,10 +2266,14 @@ fn angle_graphics(
         sweep += std::f64::consts::TAU;
     }
     // The arc runs through the text, broken around it; when it is too short to hold the text
-    // and both arrowheads, it runs just inside the text instead (the text sits outside it).
+    // and both arrowheads, or the text goes above the line, it runs just inside the text
+    // instead (the text sits outside it).
     let d = dist(t, x);
     let text_along = 2.0 * half[0].max(half[1]);
-    let rho = if d * sweep.abs() < text_along + 2.0 * sz.arrow {
+    let rho = if sz.above {
+        // Clear of the whole box, so nothing is cut out of the arc.
+        (d - box_reach(half, unit(sub(t, x))) - 0.8).max(sz.arrow * 2.0)
+    } else if d * sweep.abs() < text_along + 2.0 * sz.arrow {
         (d - label_extent(half, unit(sub(t, x)), 0.8)).max(sz.arrow * 2.0)
     } else {
         d.max(sz.arrow * 2.0)
@@ -2633,6 +2714,58 @@ mod tests {
         EdgeRef::of(&m.projection.edges[i])
     }
 
+    /// #571: a dimension's end can be a virtual sharp, the point where two straight edges
+    /// would meet; it follows either edge and dangles when either is gone.
+    #[test]
+    fn a_dimension_ends_on_a_virtual_sharp() {
+        let mut m = model();
+        let v = front(Scale::new(1, 2));
+        // The bottom (z = 0) and the right side (x = 40) meet at (40, 0).
+        let sharp = PointRef {
+            edge: r(&m, 0),
+            of: PointOf::Sharp(r(&m, 1)),
+            hint: [0.0, 0.0],
+        };
+        assert_eq!(resolve_point(&v, &m, &sharp), Some(([40.0, 0.0], true)));
+        let centre = Pick::Point(PointRef {
+            edge: r(&m, 4),
+            of: PointOf::Center,
+            hint: [20.0, 15.0],
+        });
+        let picks = [Pick::Point(sharp), centre];
+        assert!(accepts(DimTool::Smart, &v, &m, &[], &picks[0]));
+        assert!(accepts(DimTool::PointToPoint, &v, &m, &[], &picks[0]));
+        assert!(!accepts(DimTool::LineToLine, &v, &m, &[], &picks[0]));
+        let d = propose(DimTool::Smart, &v, &m, &picks, [30.0, -10.0]).unwrap();
+        assert_eq!(measure(&v, &m, &d).unwrap().value, 20.0);
+        let a = Annotation::new(AnnotationKind::Dimension(d.clone()));
+        assert_eq!(edge_refs(&a.kind).len(), 3);
+        assert!(!is_dangling(&v, &m, &a));
+        // The right side moves out to x = 50: the sharp goes with it.
+        m.edges.insert(
+            edge_name(2),
+            ModelEdge::Line {
+                a: [50.0, -5.0, 0.0],
+                b: [50.0, -5.0, 30.0],
+            },
+        );
+        assert_eq!(measure(&v, &m, &d).unwrap().value, 30.0);
+        // Without the right side there is no sharp.
+        m.edges.remove(&edge_name(2));
+        m.projection.edges.remove(1);
+        assert!(is_dangling(&v, &m, &a));
+        // And the dangling end stays put when the bottom then moves.
+        m.edges.insert(
+            edge_name(1),
+            ModelEdge::Line {
+                a: [0.0, -5.0, 9.0],
+                b: [40.0, -5.0, 9.0],
+            },
+        );
+        let at = resolve_point(&v, &m, &sharp).unwrap().0;
+        assert!(dist(at, [40.01, 0.01]) < 1e-9);
+    }
+
     #[test]
     fn dimensions_read_the_model_not_the_picture() {
         let m = model();
@@ -2815,6 +2948,7 @@ mod tests {
             cbore: Some((0.438 * 25.4, 0.25 * 25.4)),
             csink: None,
             thread: None,
+            external: false,
         };
         assert_eq!(
             hole_text(&inch, &cb, "4x").plain(),
@@ -2826,6 +2960,33 @@ mod tests {
         };
         assert_eq!(hole_text(&inch, &plain, "8x").plain(), "8x Ø.266 THRU");
         assert_eq!(hole_text(&inch, &plain, "").plain(), "Ø.266 THRU");
+    }
+
+    /// #554: a Thread feature's callout: a hole's with its depth, a shaft's with its length,
+    /// or the designation alone when the whole shaft is threaded.
+    #[test]
+    fn thread_callouts_name_the_thread_and_its_length() {
+        let mm = DrawingStyle::default();
+        let hole = HoleInfo {
+            diameter: 10.0,
+            end: HoleEnd::Blind,
+            depth: 12.0,
+            cbore: None,
+            csink: None,
+            thread: Some(("M10x1.50".into(), 12.0)),
+            external: false,
+        };
+        assert_eq!(hole_text(&mm, &hole, "").plain(), "M10x1.50 ↧12.00");
+        let shaft = HoleInfo {
+            external: true,
+            ..hole.clone()
+        };
+        assert_eq!(hole_text(&mm, &shaft, "2x").plain(), "2x M10x1.50 x 12.00");
+        let whole = HoleInfo {
+            end: HoleEnd::Through,
+            ..shaft
+        };
+        assert_eq!(hole_text(&mm, &whole, "").plain(), "M10x1.50");
     }
 
     #[test]
@@ -2873,6 +3034,70 @@ mod tests {
         let (p0, p1) = centerline_ends(&v, &m, &cl).unwrap();
         assert!((p0[0] - 20.0).abs() < 1e-9 && (p1[0] - 20.0).abs() < 1e-9);
         assert!((p0[1] - p1[1]).abs() > 29.9);
+    }
+
+    #[test]
+    fn text_above_the_line_leaves_it_unbroken() {
+        let m = model();
+        let v = front(Scale::new(1, 2));
+        let d = propose(
+            DimTool::Smart,
+            &v,
+            &m,
+            &[Pick::Edge(r(&m, 1)), Pick::Edge(r(&m, 3))],
+            [20.0, 40.0],
+        )
+        .unwrap();
+        let a = Annotation::new(AnnotationKind::Dimension(d));
+        // The dimension line's pieces: horizontal strokes, as (y, x from, x to).
+        let line = |style: &DrawingStyle| {
+            let g = annotation_graphics(style, &v, &m, &a).unwrap();
+            let mut l: Vec<(f64, f64, f64)> = g
+                .strokes
+                .iter()
+                .filter(|s| (s[0][1] - s[1][1]).abs() < 1e-9)
+                .map(|s| (s[0][1], s[0][0].min(s[1][0]), s[0][0].max(s[1][0])))
+                .collect();
+            l.sort_by(|a, b| a.1.total_cmp(&b.1));
+            (l, g.boxes[0], g.fills.len())
+        };
+        let mut style = DrawingStyle::default();
+        let (inline, text, _) = line(&style);
+        // In line: through the text's middle, with a break for it.
+        assert_eq!(inline.len(), 2);
+        assert!((inline[0].0 - (text.0[1] + text.1[1]) / 2.0).abs() < 1e-9);
+        assert!(inline[0].2 < text.0[0] && inline[1].1 > text.1[0]);
+        style
+            .set("dim_text_position", crate::style::FieldValue::Choice(1))
+            .unwrap();
+        let (above, text_above, arrows) = line(&style);
+        // Above: the text stays where it was put, and the line runs under it from one
+        // extension line to the other.
+        assert_eq!(text_above, text);
+        assert!(above.iter().all(|l| (l.0 - (text.0[1] - 0.8)).abs() < 1e-9));
+        assert!(above.windows(2).all(|w| (w[0].2 - w[1].1).abs() < 1e-9));
+        // The in-line text left no room for the arrows between the extension lines (20 mm
+        // apart), so its line ran on past them; above the line they fit.
+        let (from, to) = (above[0].1, above.last().unwrap().2);
+        assert!((to - from - 20.0).abs() < 1e-9);
+        assert!(inline[0].1 < from - 1.0 && inline[1].2 > to + 1.0);
+        assert_eq!(arrows, 2);
+        // An angle's arc is cut where it passes through the text; above, it passes inside it.
+        let angle = Annotation::new(AnnotationKind::Dimension(Dimension {
+            kind: DimKind::Angle {
+                a: r(&m, 0),
+                b: r(&m, 1),
+            },
+            text: [-20.0, 50.0],
+            format: DimFormat::default(),
+            last: None,
+        }));
+        let arcs = |style: &DrawingStyle| {
+            let g = annotation_graphics(style, &v, &m, &angle).unwrap();
+            g.strokes.iter().filter(|s| s.len() > 2).count()
+        };
+        assert_eq!(arcs(&DrawingStyle::default()), 2);
+        assert_eq!(arcs(&style), 1);
     }
 
     #[test]

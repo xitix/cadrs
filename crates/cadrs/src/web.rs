@@ -7,10 +7,11 @@
 //! iroh over its relays, its key kept with the documents).
 //!
 //! `?quick-start` in the address opens the document modified last (or a new one) instead of the
-//! documents page, as the site's embed does.
+//! documents page, as the site's embed does. `?o=<owner>&d=<document>` is a public document's
+//! link ([`cadrs_net::link::PublicLink`]): the page opens that document, read-only.
 //!
 //! Its files are `cadrs_fs`'s, kept in the browser: the documents in [`DOCUMENTS`], the user's
-//! libraries in [`LIBRARIES`]. Exports go to [`DOWNLOADS`], and each file written there is
+//! libraries in [`LIBRARIES`], their machines in [`MACHINES`]. Exports go to [`DOWNLOADS`], and each file written there is
 //! handed to the browser as a download. Files to import come from the browser's file chooser,
 //! copied into `cadrs_ui::file_picker::UPLOADS`. Neither of those two folders is kept.
 
@@ -70,8 +71,8 @@ pub fn run() -> AppExit {
         }
     }
     cadrs_fs::web::set_downloads(Some(DOWNLOADS.into()));
-    // make3d's page is the editor alone: no peer-to-peer plugin, no public documents. Without
-    // `cadrs_net::NetPlugin` the network button reads Unavailable and hides itself.
+    // make3d's page is the editor alone: no peer-to-peer plugin, no public documents.
+    // Without `cadrs_net::NetPlugin` the network button reads Unavailable and hides itself.
     app.insert_resource(cadrs_app::WebLite(true));
     app.insert_resource(DocumentStore(Store::new(DOCUMENTS)))
         .insert_resource(ExportDirOverride(Some(DOWNLOADS.into())))
@@ -99,8 +100,7 @@ pub fn run() -> AppExit {
     .run()
 }
 
-/// `?quick-start` in the page's address (the site's embed): straight into a document
-/// ([`cadrs_app::QuickStart`]).
+/// `?flag` in the page's address (the wrapper's viewer/minimal/quick-start switches).
 fn search_flag(name: &str) -> bool {
     let get = |from: &js_sys::wasm_bindgen::JsValue, key: &str| {
         js_sys::Reflect::get(from, &key.into()).ok()

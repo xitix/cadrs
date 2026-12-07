@@ -14,7 +14,8 @@
 //!   connectors** (exactly two); a pick goes to the active field (click a field to make it
 //!   active; the tabs hand over when they have two), and an instance can't be in both (the field
 //!   turns red).
-//! - **Offset** ✓ (connector mates): X, Y, Z, "Rotate about X/Y/Z" and Rotation angle;
+//! - **Offset** ✓ (connector mates): X, Y, Z (those the type holds: a Planar's Z alone, #556),
+//!   "Rotate about X/Y/Z" and Rotation angle;
 //!   **Limits** ✓ (Revolute, Slider, Cylindrical, Pin slot, Planar): min / max for each of the
 //!   type's DOF (X, Y, Z travel, Z angle). Values take units and expressions ("0.5 in",
 //!   "90 deg"). **Simulation connection** (P3F.5) bonds the two parts in a simulation.
@@ -181,6 +182,19 @@ impl MateSession {
         }
     }
 
+    /// The offset's X, Y and Z fields shown (#556): those the type holds, and any that is set
+    /// (it moves the zero of the mate's limits).
+    fn offset_fields(&self) -> [bool; 3] {
+        use cadrs_core::assembly::mate::OffsetSlot;
+        let held = self.offset.held(self.mate_type);
+        let slots = [OffsetSlot::X, OffsetSlot::Y, OffsetSlot::Z];
+        std::array::from_fn(|k| {
+            held[k]
+                || self.offset.translation[k] != 0.0
+                || self.exprs.iter().any(|(s, _)| *s == slots[k])
+        })
+    }
+
     pub fn mate(&self) -> Option<Mate> {
         let [a, b] = [self.connectors.first()?, self.connectors.get(1)?];
         let mut m = if self.mate_type == MateType::Width {
@@ -309,6 +323,8 @@ struct MateLayout {
     name: String,
     mate_type: MateType,
     offset_on: bool,
+    /// The offset's X, Y and Z fields shown (#556).
+    offset_fields: [bool; 3],
     limits_on: bool,
     propagate: bool,
 }
@@ -319,6 +335,7 @@ impl MateLayout {
             name: s.name.clone(),
             mate_type: s.mate_type,
             offset_on: s.offset_on,
+            offset_fields: s.offset_fields(),
             limits_on: s.limits_on,
             propagate: s.propagate,
         }
@@ -1456,6 +1473,7 @@ fn mate_dialog(theme: &Theme, s: &MateSession, lists: Lists, tx: Texts) -> impl 
     let tb = theme.clone();
     let tf = theme.clone();
     let layout = MateLayout::of(s);
+    let offset_fields = layout.offset_fields;
     let (mate_type, offset_on, limits_on, axis, propagate) = (
         s.mate_type,
         s.offset_on,
@@ -1564,33 +1582,17 @@ fn mate_dialog(theme: &Theme, s: &MateSession, lists: Lists, tx: Texts) -> impl 
                             .build(t),
                     );
                     if offset_on {
-                        field(
-                            b,
-                            t,
-                            Role::OffsetX,
-                            "mate-offset-x",
-                            "X",
-                            Some(("arrow-down-right", RED)),
-                            &tx.offset[0],
-                        );
-                        field(
-                            b,
-                            t,
-                            Role::OffsetY,
-                            "mate-offset-y",
-                            "Y",
-                            Some(("arrow-up-right", GREEN)),
-                            &tx.offset[1],
-                        );
-                        field(
-                            b,
-                            t,
-                            Role::OffsetZ,
-                            "mate-offset-z",
-                            "Z",
-                            Some(("arrow-up", BLUE)),
-                            &tx.offset[2],
-                        );
+                        let fields = [
+                            (Role::OffsetX, "mate-offset-x", "X", "arrow-down-right", RED),
+                            (Role::OffsetY, "mate-offset-y", "Y", "arrow-up-right", GREEN),
+                            (Role::OffsetZ, "mate-offset-z", "Z", "arrow-up", BLUE),
+                        ];
+                        for (k, (role, name, label, icon, color)) in fields.into_iter().enumerate()
+                        {
+                            if offset_fields[k] {
+                                field(b, t, role, name, label, Some((icon, color)), &tx.offset[k]);
+                            }
+                        }
                         b.spawn(Node {
                             height: Val::Px(28.0),
                             align_items: AlignItems::Center,

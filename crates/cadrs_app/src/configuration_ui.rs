@@ -11,6 +11,8 @@
 //!
 //!   Values typed in are Variable features (or a Variable Studio's): a List's column can set a
 //!   Variable feature's value.
+//! - **The feature list's Configurations block** ([`crate::configuration_tree`]): each input's
+//!   value picked above Default geometry, with the panel open or not.
 //! - **Configure ▸** on a feature's menu ([`configure_entries`]): its fields, a sketch's
 //!   dimensions or a Variable's value, each adding a column to a List or Checkbox (a ✓ on the
 //!   configured ones: picking one again removes its column). Dynamic suppression ▸

@@ -3555,6 +3555,59 @@ fn centripetal(pts: &[P3]) -> Vec<f64> {
     t
 }
 
+/// The signed distance, in its plane, of a point's foot along `d` from `c`, a closed spline in
+/// a plane (negative inside it). None where `c` isn't closed or flat, or `d` lies in its plane.
+fn closed_profile_distance(c: &Curve, d: &V3) -> Option<impl Fn(&P3) -> f64 + Sync + use<>> {
+    let Curve::Nurbs(nc) = c else {
+        return None;
+    };
+    let (t0, t1) = (
+        nc.knots[nc.degree],
+        nc.knots[nc.knots.len() - 1 - nc.degree],
+    );
+    let pts: Vec<P3> = (0..64)
+        .map(|i| c.point(t0 + (t1 - t0) * i as f64 / 64.0))
+        .collect();
+    if (c.point(t1) - pts[0]).norm() > tol::point() {
+        return None;
+    }
+    // (Newell's normal: counter-clockwise about it, the curve has its inside on its left.)
+    let mut n = V3::zeros();
+    for (i, a) in pts.iter().enumerate() {
+        let b = pts[(i + 1) % pts.len()];
+        n += V3::new(
+            (a.y - b.y) * (a.z + b.z),
+            (a.z - b.z) * (a.x + b.x),
+            (a.x - b.x) * (a.y + b.y),
+        );
+    }
+    let n = n.try_normalize(tol::TINY)?;
+    let o = pts[0];
+    let nd = n.dot(d);
+    if nd.abs() <= 1e-9 * d.norm()
+        || nc
+            .cps
+            .iter()
+            .any(|q| (q.xyz() / q.w - o.coords).dot(&n).abs() > tol::point())
+    {
+        return None;
+    }
+    let (c, d) = (c.clone(), *d);
+    let samples = c.spline_samples(t0, t1);
+    Some(move |p: &P3| {
+        let w = p - o;
+        let q = p - d * (n.dot(&w) / nd);
+        let t = c.closest_spline(&q, t0, t1, &samples);
+        let off = q - c.point(t);
+        let dist = off.norm();
+        if n.cross(&c.tangent(t)).dot(&off) > 0.0 {
+            -dist
+        } else {
+            dist
+        }
+    })
+}
+
 /// Parameters in [t0, t1] where the curve meets the surface (sign changes of the distance,
 /// and touching points), refined.
 pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
@@ -3683,7 +3736,56 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
                 }) as Implicit
             })
         }
+        // (An ellipse carried along a line likewise: its foot's place between the centre and
+        // the ellipse, less one, at the scale of the smaller axis.)
+        Surface::Extrusion {
+            c: Curve::Ellipse { c: o, x, y, a, b },
+            d,
+        } if !crate::native::env_flag!("CADRS_NO_QUADRIC_ROOTS") => {
+            let n = x.cross(y);
+            let nd = n.dot(d);
+            (nd.abs() > 1e-9 * d.norm()).then(|| {
+                let (o, d, x, y, a, b) = (*o, *d, *x, *y, *a, *b);
+                Box::new(move |p: &P3| {
+                    let w = p - o;
+                    let w = w - d * (n.dot(&w) / nd);
+                    ((w.dot(&x) / a).hypot(w.dot(&y) / b) - 1.0) * a.min(b)
+                }) as Implicit
+            })
+        }
+        // (A closed spline in a plane likewise: a sketch's ellipse comes as rational arcs.)
+        Surface::Extrusion {
+            c: profile @ Curve::Nurbs(_),
+            d,
+        } if !crate::native::env_flag!("CADRS_NO_QUADRIC_ROOTS") => {
+            closed_profile_distance(profile, d).map(|f| Box::new(f) as Implicit)
+        }
         _ => None,
+    };
+    // A long curve past a narrow one of these (a ball's meridian through a slot half a
+    // millimetre wide) is sampled no farther apart than a quarter of its width: both
+    // crossings between two samples change no sign.
+    let n = match s {
+        Surface::Extrusion {
+            c: Curve::Circle { r: w, .. },
+            ..
+        } if quadric.is_some() => (*w, n),
+        Surface::Extrusion {
+            c: Curve::Ellipse { a, b, .. },
+            ..
+        } if quadric.is_some() => (a.min(*b), n),
+        _ => (0.0, n),
+    };
+    let n = if n.0 > 0.0 {
+        let chords: f64 = (0..8)
+            .map(|i| {
+                let at = |i: usize| c.point(t0 + (t1 - t0) * i as f64 / 8.0);
+                (at(i + 1) - at(i)).norm()
+            })
+            .sum();
+        n.1.max(((chords / (n.0 * 0.5)).ceil() as usize).min(4096))
+    } else {
+        n.1
     };
     // (At the point already made where there is one.)
     let fp = |p: &P3, hint: &mut Option<(f64, f64)>| -> f64 {
@@ -3794,7 +3896,20 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         // Touching: a local minimum of |f| near zero between samples.
         if i > 0 && i + 1 < vals.len() {
             let (fa, fb, fc) = (vals[i - 1].1.abs(), ft.abs(), vals[i + 1].1.abs());
-            if fb < fa && fb < fc && fb < near && vals[i - 1].1.signum() == vals[i + 1].1.signum() {
+            let same_side = vals[i - 1].1.signum() == vals[i + 1].1.signum();
+            // A signed function's dip between samples: through the surface and back (a boss's
+            // rim 4 µm into a wall over 0.3 mm, between samples 1 mm apart).
+            let dip = (quadric.is_some() && fb < fa && fb < fc && same_side && fb >= on)
+                .then(|| {
+                    let side = ft.signum();
+                    let m = super::math::minimize(|t| side * f(t), vals[i - 1].0, vals[i + 1].0);
+                    (m, f(m))
+                })
+                .filter(|&(_, fm)| fm.signum() != ft.signum() && fm.abs() >= on);
+            if let Some(m) = dip {
+                out.push(super::math::root_from(&f, vals[i - 1], m));
+                out.push(super::math::root_from(&f, m, vals[i + 1]));
+            } else if fb < fa && fb < fc && fb < near && same_side {
                 // Golden-section minimize |f|.
                 let m = super::math::minimize(|t| f(t).abs(), vals[i - 1].0, vals[i + 1].0);
                 if f(m).abs() < tol::ROUNDOFF {

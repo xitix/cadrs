@@ -11,7 +11,8 @@
 //!   (snappy); released, it is thrown past its shape and wobbles back (bouncy). Opt out with
 //!   [`NoSquash`].
 //! - [`Appear`] plays when a node is spawned: it flies up (or pops) into place, after an
-//!   optional delay for a staggered entrance.
+//!   optional delay for a staggered entrance. Not in the app's first frames, where what is
+//!   spawned is in place at once.
 //! - Both drive the node's [`UiTransform`], so layout is never touched. [`Motion`] is off in
 //!   scripted runs and the harness's [`crate::FinishAnimations`] lands every spring at once,
 //!   so screenshots don't depend on timing.
@@ -219,10 +220,23 @@ fn release_squash(mouse: Res<ButtonInput<MouseButton>>, mut q: Query<&mut Squash
     }
 }
 
-fn start_appear(motion: Res<MotionSettings>, mut q: Query<&mut Appear, Added<Appear>>) {
+/// The app's first frames, whose entrances are skipped: they are long (schedules and render
+/// pipelines are built in them), so the window's first panels would stutter into place.
+const OPENING_FRAMES: u32 = 8;
+
+fn start_appear(
+    motion: Res<MotionSettings>,
+    mut frame: Local<u32>,
+    mut q: Query<&mut Appear, Added<Appear>>,
+) {
+    let moves = motion.enabled && *frame >= OPENING_FRAMES;
+    *frame = frame.saturating_add(1);
     for mut a in &mut q {
         a.started = true;
-        a.progress = Spring::at(if motion.enabled { 0.0 } else { 1.0 });
+        a.progress = Spring::at(if moves { 0.0 } else { 1.0 });
+        if !moves {
+            a.delay = 0.0;
+        }
     }
 }
 
@@ -309,6 +323,40 @@ fn step_springs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_spawned_as_the_app_opens_are_in_place_at_once() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<MotionSettings>()
+            .add_message::<FinishAnimations>()
+            .add_systems(Update, (start_appear, step_springs).chain());
+        let panel = |app: &mut App| {
+            app.world_mut()
+                .spawn((Appear::fly_up().delay(0.05), UiTransform::default()))
+                .id()
+        };
+        let first = panel(&mut app);
+        app.update();
+        let world = app.world();
+        assert!(world.get::<Appear>(first).is_none());
+        assert_eq!(
+            world.get::<UiTransform>(first),
+            Some(&UiTransform::default())
+        );
+
+        for _ in 0..OPENING_FRAMES {
+            app.update();
+        }
+        let later = panel(&mut app);
+        app.update();
+        let world = app.world();
+        assert!(world.get::<Appear>(later).is_some());
+        assert_ne!(
+            world.get::<UiTransform>(later),
+            Some(&UiTransform::default())
+        );
+    }
 
     #[test]
     fn a_spring_settles_on_its_target() {

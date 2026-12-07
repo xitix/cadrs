@@ -8,8 +8,11 @@
 //! - over the 3D view, it rotates it, as a touch screen's 3D views do everywhere;
 //! - but where a drag is a tool's, it is the left button: a sketch being edited, a flat view
 //!   (a drawing's sheet, a board, a schematic), the zoom window, a finger that lands on a
-//!   handle made to be dragged (a manipulator arrow, the assembly's triad), and in an assembly
-//!   one that lands on a part (which it drags);
+//!   handle made to be dragged (a manipulator arrow, the assembly's triad, the view ball,
+//!   issue #524), and in an assembly one that lands on a part (which it drags);
+//! - on a menu's item it points: the pointer goes with it, so the items light up, and the one
+//!   it lifts on is chosen (issue #545); so it does from a button whose menu opened under it,
+//!   up or down to the menu, while sideways it scrolls the toolbar the button is in;
 //! - anywhere else it scrolls what is under it.
 //!
 //! A finger held still first is the left button anywhere (a dialog's arrow, a slider).
@@ -32,7 +35,7 @@ pub struct GesturesPlugin;
 impl Plugin for GesturesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(First, window_modifiers.before(GestureSystems))
-            .add_systems(Update, (apply_settings, show_held))
+            .add_systems(Update, (apply_settings, show_held, coarse_pointer))
             // (At the frame's end: what the pointer is on, a handle that lit up under it, is
             // this frame's.)
             .add_systems(Last, swipe_role);
@@ -107,12 +110,24 @@ fn swipe_role(
         Option<Res<ViewportView>>,
         Option<Res<ViewportRect>>,
     ),
-    (q_arrows, triad): (
+    (q_arrows, triad, on_ball): (
         Query<&crate::manipulator::Arrow3d>,
         Option<Res<crate::assembly::triad::Triad>>,
+        crate::view_cube::OnBall,
     ),
+    targets: cadrs_ui::FingerTargets,
     mut role: ResMut<SwipeRole>,
 ) {
+    // A finger that points clicks where it lifts only if something to click is there.
+    if touching.fingers.pointing() {
+        let want = if targets.on_item(false) || targets.on_button() {
+            SwipeRole::Point
+        } else {
+            SwipeRole::Scroll
+        };
+        role.set_if_neq(want);
+        return;
+    }
     let Some(at) = touching.fingers.landed() else {
         return;
     };
@@ -132,7 +147,13 @@ fn swipe_role(
         )
         .is_some_and(|p| p.part().is_some())
     };
-    let want = if !over {
+    let want = if targets.on_item(true) {
+        SwipeRole::Point
+    } else if targets.on_button() {
+        SwipeRole::Menu
+    } else if on_ball.get() {
+        SwipeRole::Drag
+    } else if !over {
         SwipeRole::Scroll
     } else if flat
         || sketch.is_some()
@@ -158,6 +179,14 @@ pub fn scroll_view(view: &mut ViewState, intent: ScrollIntent, cursor: Vec2) {
         ScrollIntent::Zoom(zoom) => view.zoom_at(zoom, cursor),
         ScrollIntent::Pan(by) => view.pan(by),
         ScrollIntent::Rotate(by) => view.orbit(by),
+    }
+}
+
+/// A sketch is picked and drawn for the pointer in use: a finger's marks are larger and it
+/// picks from further off (`cadrs_sketch::hit::set_coarse_pointer`).
+fn coarse_pointer(finger: Res<cadrs_ui::gesture::FingerPointer>) {
+    if finger.is_changed() {
+        cadrs_sketch::hit::set_coarse_pointer(finger.0);
     }
 }
 

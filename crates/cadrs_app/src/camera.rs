@@ -143,7 +143,7 @@ impl RenderMode {
     }
 }
 
-/// The standard orientations (view ball knobs, Shift+1…7).
+/// The standard orientations (view ball knobs, the numpad).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StandardView {
     Front,
@@ -424,6 +424,16 @@ impl ViewState {
     /// Middle-drag pan: the scene follows the pointer.
     pub fn pan(&mut self, delta_px: Vec2) {
         self.focus -= (self.right() * delta_px.x - self.up() * delta_px.y) * self.scale;
+    }
+
+    /// Turns what is shown by `degrees`, clockwise on screen, about the view direction through
+    /// the world point under `cursor` (offset from the viewport center), which stays where it
+    /// is: two fingers turned about each other (issue #544).
+    pub fn roll_at(&mut self, degrees: f32, cursor: Vec2) {
+        let before = self.unproject(cursor);
+        self.roll = wrap_degrees(self.roll + degrees);
+        let after = self.unproject(cursor);
+        self.focus += before - after;
     }
 
     /// Zooms by `factor` (> 1 zooms in) keeping the world point under `cursor` (offset from the
@@ -913,6 +923,19 @@ mod tests {
         // Turntable removes the roll again.
         c.orbit_turntable(Vec2::ZERO);
         assert!(c.right().z.abs() < 1e-6);
+    }
+
+    /// Issue #544: a roll turns the picture clockwise, about the point under the fingers.
+    #[test]
+    fn a_roll_turns_the_picture_about_the_point_under_the_fingers() {
+        let mut v = ViewState::default();
+        let cursor = Vec2::new(120.0, -40.0);
+        let (pivot, other) = (v.unproject(cursor), v.unproject(cursor + Vec2::X * 100.0));
+        v.roll_at(90.0, cursor);
+        assert!(v.project(pivot).distance(cursor) < 1e-2);
+        // What was to the right of the fingers is below them (y is down).
+        let to = v.project(other) - cursor;
+        assert!(to.distance(Vec2::Y * 100.0) < 1e-2, "{to:?}");
     }
 
     #[test]

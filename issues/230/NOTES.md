@@ -61,8 +61,9 @@ asked, built once for every view instead of per view:
 - A finger's scroll is in logical pixels and marked (`ScrollState::from_touch`): what scrolls
   goes exactly as far as the finger, and a number field does not step as it does under the
   wheel (a finger on its way down a dialog would change a dimension).
-- After a touch the pointer stays where the finger was, as a browser leaves it. An element's
-  tooltip comes when a finger rests on it, which is how a touch screen reads one.
+- After a touch the pointer stays where the finger was, as a browser leaves it
+  (`FingerPointer`). An element's tooltip comes while a finger is held on it, which is how a
+  touch screen reads one, and not from the pointer a tap left on a button (#545).
 - The toolbar scrolls sideways when the window is too narrow for its tools (it was clipped,
   and the tools past the edge could not be reached): `cadrs_ui::WheelScrollStrip`.
 
@@ -79,8 +80,10 @@ asked, built once for every view instead of per view:
   graph) take a touchpad's gestures and one finger's pan, not a two-finger pinch on a touch
   screen.
 - A three-finger gesture does nothing.
-- cadrs has no layout of its own for a phone's screen and no on-screen keyboard of its own; a
-  phone's browser shows none for a canvas, so text can't be typed there without a keyboard.
+- cadrs has no layout of its own for a phone's screen. (Since #545 and #544: a browser's
+  on-screen keyboard comes up for the app's text fields, `tools/web/keyboard.js`; two fingers
+  turned roll a 3D view; a finger on a menu's button points, `SwipeRole::Point`; a tooltip
+  needs a finger held, not the pointer a tap left behind.)
 - Nothing here was tried on a real touchpad or touch screen: this machine has neither. What a
   window system sends was read from winit's and Bevy's source, and the behaviour is checked by
   scenarios that give the app the same events (`scenarios/gestures_*.ron`).

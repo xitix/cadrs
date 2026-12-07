@@ -18,7 +18,15 @@
 //!   rotated, a list scrolled, or the left button dragged (a sketch drawn in, a sheet);
 //! - a finger held still, then dragged, is the left button dragged, wherever it is (a slider,
 //!   a divider, a part); held still and lifted, a right-click (the context menu);
-//! - two fingers pan the view under them and pinch it larger or smaller.
+//! - two fingers pan the view under them, pinch it larger or smaller and, turned about each
+//!   other, roll it (issue #544);
+//! - a finger that lands on a menu's item points ([`SwipeRole::Point`]): the pointer goes
+//!   with it, so the items light up under it, and where it lifts is clicked (issue #545). So
+//!   does one that lands on a button whose menu opened under it and goes up or down, to the
+//!   menu ([`SwipeRole::Menu`]); sideways it scrolls the toolbar the button is in.
+//!
+//! The pointer stays where a finger left it, over a button it tapped: [`FingerPointer`] says
+//! so, for what a resting mouse pointer brings up (a tooltip).
 //!
 //! Bevy's own touch pointers are turned off: nothing in the app listens to them, and a
 //! button would be pressed twice.
@@ -270,6 +278,8 @@ pub struct ViewGesture {
     pub rotate: Vec2,
     /// Zoom by this factor about `at` (1: none).
     pub zoom: f32,
+    /// Turn what a 3D view shows about `at` by this angle (radians, clockwise on screen).
+    pub roll: f32,
 }
 
 impl ViewGesture {
@@ -279,6 +289,7 @@ impl ViewGesture {
             pan: Vec2::ZERO,
             rotate: Vec2::ZERO,
             zoom: 1.0,
+            roll: 0.0,
         }
     }
 }
@@ -295,6 +306,11 @@ pub enum SwipeRole {
     Navigate,
     /// Is the left button dragged (a tool that draws, a sheet's items).
     Drag,
+    /// Moves the pointer with no button held, and clicks where it lifts (a menu's items). The
+    /// app says so while the finger is on something to click; lifted off it, nothing is.
+    Point,
+    /// Points if it goes up or down, to the menu that opened under it; sideways it scrolls.
+    Menu,
 }
 
 /// A finger moved less than this (logical pixels) hasn't been dragged: a tap, a hold.
@@ -345,8 +361,15 @@ enum Phase {
     },
     /// The left button held by a finger.
     Drag { finger: u64 },
-    /// Two fingers on a view.
-    Pinch { centre: Vec2, spread: f32 },
+    /// The pointer going with a finger, no button held.
+    Point { finger: u64 },
+    /// Two fingers on a view: their middle, how far apart they are, and the angle of the line
+    /// between them.
+    Pinch {
+        centre: Vec2,
+        spread: f32,
+        angle: f32,
+    },
     /// A gesture is over and fingers are still down: nothing until all are up.
     Spent,
 }
@@ -386,10 +409,17 @@ impl Fingers {
         }
     }
 
-    /// The two fingers of a pinch: their middle and how far apart they are.
-    fn pair(&self) -> Option<(Vec2, f32)> {
+    /// Whether a finger is pointing ([`SwipeRole::Point`]): the app says, each frame, whether
+    /// what is under it is still something to click.
+    pub fn pointing(&self) -> bool {
+        matches!(self.phase, Phase::Point { .. })
+    }
+
+    /// The two fingers of a pinch: their middle, how far apart they are, and the angle of the
+    /// line from the first to the second.
+    fn pair(&self) -> Option<(Vec2, f32, f32)> {
         let (a, b) = (self.down.first()?.1, self.down.get(1)?.1);
-        Some(((a + b) / 2.0, a.distance(b)))
+        Some(((a + b) / 2.0, a.distance(b), (b - a).to_angle()))
     }
 
     /// Time passing with nothing moved: a finger down long enough becomes held.
@@ -437,13 +467,17 @@ impl Fingers {
                     // A second finger before the first did anything else: the two move the
                     // view.
                     (2, Phase::Down { .. } | Phase::Swipe { .. }) => {
-                        if let Some((centre, spread)) = self.pair() {
-                            self.phase = Phase::Pinch { centre, spread };
+                        if let Some((centre, spread, angle)) = self.pair() {
+                            self.phase = Phase::Pinch {
+                                centre,
+                                spread,
+                                angle,
+                            };
                             out.push(Out::Move(centre));
                         }
                     }
                     // (A finger beside one that drags, a third on a pinch: not counted.)
-                    (_, Phase::Drag { .. } | Phase::Pinch { .. }) => {}
+                    (_, Phase::Drag { .. } | Phase::Point { .. } | Phase::Pinch { .. }) => {}
                     _ => self.phase = Phase::Spent,
                 }
             }
@@ -466,6 +500,15 @@ impl Fingers {
                                 Out::Frame,
                                 Out::Move(pos),
                             ]);
+                        } else if role == SwipeRole::Point
+                            || (role == SwipeRole::Menu && {
+                                // (A menu's items are below and to a side of its button.)
+                                let by = (pos - start).abs();
+                                2.0 * by.y >= by.x
+                            })
+                        {
+                            self.phase = Phase::Point { finger };
+                            out.push(Out::Move(pos));
                         } else {
                             let navigate = role == SwipeRole::Navigate;
                             self.phase = Phase::Swipe {
@@ -491,11 +534,21 @@ impl Fingers {
                         };
                         out.push(swiped(navigate, start, pos - at));
                     }
-                    Phase::Drag { finger } if finger == id => out.push(Out::Move(pos)),
-                    Phase::Pinch { centre, spread } => {
-                        let Some((to, wide)) = self.pair() else {
+                    Phase::Drag { finger } | Phase::Point { finger } if finger == id => {
+                        out.push(Out::Move(pos))
+                    }
+                    Phase::Pinch {
+                        centre,
+                        spread,
+                        angle,
+                    } => {
+                        let Some((to, wide, turned)) = self.pair() else {
                             return;
                         };
+                        // (Fingers too near each other point every way.)
+                        let near = spread.min(wide) < TWIST_MIN_SPREAD;
+                        let turned = if near { angle } else { turned };
+                        let roll = wrap_angle(turned - angle);
                         // (Fingers that touch have no distance to compare by.)
                         let zoom = if spread > 1.0 && wide > 1.0 {
                             wide / spread
@@ -505,13 +558,15 @@ impl Fingers {
                         self.phase = Phase::Pinch {
                             centre: to,
                             spread: wide,
+                            angle: turned,
                         };
-                        if to != centre || zoom != 1.0 {
+                        if to != centre || zoom != 1.0 || roll != 0.0 {
                             out.extend([
                                 Out::Move(to),
                                 Out::Gesture(ViewGesture {
                                     pan: to - centre,
                                     zoom,
+                                    roll,
                                     ..ViewGesture::at(to)
                                 }),
                             ]);
@@ -552,6 +607,19 @@ impl Fingers {
                         self.phase = Phase::Idle;
                     }
                     Phase::Swipe { finger, .. } if finger == id => self.phase = Phase::Idle,
+                    Phase::Point { finger } if finger == id => {
+                        out.push(Out::Move(pos));
+                        if ended && role == SwipeRole::Point {
+                            out.extend([
+                                Out::Frame,
+                                Out::Press(pos, PointerButton::Primary),
+                                Out::Frame,
+                                Out::Release(pos, PointerButton::Primary),
+                            ]);
+                        }
+                        out.push(Out::Frame);
+                        self.phase = Phase::Idle;
+                    }
                     Phase::Drag { finger } if finger == id => {
                         out.extend([
                             Out::Move(pos),
@@ -582,6 +650,17 @@ impl Fingers {
     }
 }
 
+/// Two fingers nearer each other than this (logical pixels) don't turn the view: the line
+/// between them swings with every pixel either moves.
+const TWIST_MIN_SPREAD: f32 = 40.0;
+
+/// An angle in (-π, π].
+fn wrap_angle(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let a = a.rem_euclid(TAU);
+    if a > PI { a - TAU } else { a }
+}
+
 fn swiped(navigate: bool, start: Vec2, by: Vec2) -> Out {
     if navigate {
         Out::Gesture(ViewGesture {
@@ -608,6 +687,11 @@ pub struct Touching {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct TouchHeld(pub Option<Vec2>);
 
+/// Whether the pointer is where a finger put it (no mouse has moved since): it stays there
+/// when the finger lifts, and what a mouse pointer at rest brings up isn't asked for.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FingerPointer(pub bool);
+
 /// The gesture layer's systems, in `First`: what they read of the window system (the keys a
 /// scroll comes with) is set before them.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -622,7 +706,9 @@ impl Plugin for GesturePlugin {
             .init_resource::<SwipeRole>()
             .init_resource::<Touching>()
             .init_resource::<TouchHeld>()
+            .init_resource::<FingerPointer>()
             .add_message::<ViewGesture>()
+            .add_message::<bevy::window::CursorMoved>()
             .add_message::<TouchInput>()
             .add_message::<MouseWheel>()
             .add_message::<PinchGesture>()
@@ -674,13 +760,17 @@ fn touches(
     q_pointer: Query<(&PointerId, &PointerLocation)>,
     mut touching: ResMut<Touching>,
     mut state: ResMut<ScrollState>,
-    mut held: ResMut<TouchHeld>,
+    (mut held, mut finger): (ResMut<TouchHeld>, ResMut<FingerPointer>),
+    mut mouse: MessageReader<bevy::window::CursorMoved>,
     (mut pointer, mut gestures, mut redraw): (
         MessageWriter<PointerInput>,
         MessageWriter<ViewGesture>,
         MessageWriter<RequestRedraw>,
     ),
 ) {
+    if mouse.read().count() > 0 && finger.0 {
+        finger.0 = false;
+    }
     if state.from_touch {
         state.from_touch = false;
     }
@@ -777,6 +867,9 @@ fn touches(
             }
         };
         last = Some(position);
+        if !finger.0 {
+            finger.0 = true;
+        }
         pointer.write(PointerInput::new(PointerId::Mouse, at(position), action));
     }
 }
@@ -1230,6 +1323,107 @@ mod tests {
             SwipeRole::Navigate,
         );
         assert_eq!(out[2], Out::Press(v(5.0, 5.0), P));
+    }
+
+    /// Two fingers turned about each other roll the view by the angle they turned (issue
+    /// #544), clockwise as they go; fingers side by side that only pinch don't.
+    #[test]
+    fn two_fingers_turned_roll_the_view() {
+        let mut f = Fingers::default();
+        let out = run(
+            &mut f,
+            &[
+                (0.0, Started, 1, v(100.0, 200.0)),
+                (0.02, Started, 2, v(300.0, 200.0)),
+                // A quarter turn clockwise (y is down), in two moves.
+                (0.05, Moved, 2, v(200.0, 300.0)),
+                (0.05, Moved, 1, v(200.0, 100.0)),
+                (0.2, Ended, 2, v(200.0, 300.0)),
+                (0.3, Ended, 1, v(200.0, 100.0)),
+            ],
+            SwipeRole::Navigate,
+        );
+        let roll: f32 = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::Gesture(g) => Some(g.roll),
+                _ => None,
+            })
+            .sum();
+        assert!((roll - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{roll}");
+        // Fingers nearly touching: the line between them means nothing.
+        let mut f = Fingers::default();
+        let out = run(
+            &mut f,
+            &[
+                (0.0, Started, 1, v(100.0, 100.0)),
+                (0.02, Started, 2, v(110.0, 100.0)),
+                (0.05, Moved, 2, v(100.0, 112.0)),
+            ],
+            SwipeRole::Navigate,
+        );
+        assert!(out.iter().all(|o| match o {
+            Out::Gesture(g) => g.roll == 0.0,
+            _ => true,
+        }));
+    }
+
+    /// A finger that points (it landed on a menu's button) takes the pointer with it, no
+    /// button held, and clicks where it lifts (issue #545); lifted off anything to click,
+    /// which the app says by then, it clicks nothing.
+    #[test]
+    fn a_pointing_finger_clicks_where_it_lifts() {
+        let mut f = Fingers::default();
+        let mut out = Vec::new();
+        f.touch(0.0, Started, 1, v(50.0, 20.0), SwipeRole::Point, &mut out);
+        f.touch(0.1, Moved, 1, v(50.0, 60.0), SwipeRole::Point, &mut out);
+        assert!(f.pointing());
+        f.touch(0.2, Moved, 1, v(55.0, 90.0), SwipeRole::Point, &mut out);
+        f.touch(0.3, Ended, 1, v(55.0, 90.0), SwipeRole::Point, &mut out);
+        let moves: Vec<Out> = out
+            .iter()
+            .copied()
+            .filter(|o| !matches!(o, Out::Frame))
+            .collect();
+        assert_eq!(
+            moves,
+            [
+                Out::Move(v(50.0, 20.0)),
+                Out::Move(v(50.0, 60.0)),
+                Out::Move(v(55.0, 90.0)),
+                Out::Move(v(55.0, 90.0)),
+                Out::Press(v(55.0, 90.0), P),
+                Out::Release(v(55.0, 90.0), P),
+            ]
+        );
+        assert!(!f.pointing());
+        let mut out = Vec::new();
+        f.touch(1.0, Started, 2, v(50.0, 20.0), SwipeRole::Point, &mut out);
+        f.touch(1.1, Moved, 2, v(50.0, 60.0), SwipeRole::Point, &mut out);
+        f.touch(1.2, Moved, 2, v(300.0, 300.0), SwipeRole::Scroll, &mut out);
+        f.touch(1.3, Ended, 2, v(300.0, 300.0), SwipeRole::Scroll, &mut out);
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Press(..) | Out::Release(..) | Out::Scroll(..)))
+        );
+    }
+
+    /// From a button whose menu opened under it, a finger points if it goes down to the menu
+    /// and scrolls the button's toolbar if it goes sideways.
+    #[test]
+    fn a_finger_on_a_menus_button_points_down_and_scrolls_sideways() {
+        let mut f = Fingers::default();
+        let mut out = Vec::new();
+        f.touch(0.0, Started, 1, v(50.0, 20.0), SwipeRole::Menu, &mut out);
+        f.touch(0.1, Moved, 1, v(54.0, 45.0), SwipeRole::Menu, &mut out);
+        assert!(f.pointing());
+        assert_eq!(out.last(), Some(&Out::Move(v(54.0, 45.0))));
+        let mut f = Fingers::default();
+        let mut out = Vec::new();
+        f.touch(0.0, Started, 1, v(50.0, 20.0), SwipeRole::Menu, &mut out);
+        f.touch(0.1, Moved, 1, v(20.0, 24.0), SwipeRole::Menu, &mut out);
+        assert!(!f.pointing());
+        assert_eq!(out.last(), Some(&Out::Scroll(v(50.0, 20.0), v(-30.0, 4.0))));
     }
 
     /// A second finger while the first drags with the left button doesn't take the drag away,

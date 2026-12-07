@@ -22,6 +22,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
     scenario does with `Expect…` steps rather than a screenshot. Steps name what they act on
     (`ui("name")`, `ui_at(..)`, `world(..)`, `xyz(..)`, `flat(..)`), never pixel positions
     (a test checks; `tools/name_targets.py` converts a recorded run's).
+- `CADRS_MCP_PORT=<port>` runs the app's MCP server on that port for one run (the repo's
+  `.mcp.json` client uses 7680; a person's preference may say another).
 - Headless scenario: `cargo run -r -- --headless --scenario <name>` → `target/scenarios/<name>/`
   (`--no-gpu`: nothing drawn, no screenshots, runs anywhere).
 - Public documents seed peer: `cadrs --public-seed [--data-dir <dir>]` (no window; prints its
@@ -35,7 +37,9 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
 - Windows exe: `cargo build -r --target x86_64-pc-windows-gnu` (MinGW is installed).
 - Browser build: `tools/web/build.sh` → `target/web/` (WebAssembly, built twice: drawn with
   WebGPU, and with WebGL2 for browsers without it, `CADRS_WEB_ONLY=webgpu|webgl2` for one; serve
-  the folder over HTTP). Needs wasm-bindgen-cli at Cargo.lock's version. Releases attach it as
+  the folder over HTTP). Its `web` profile optimises for size and it leaves cadmpeg out (a
+  phone's browser ends a tab whose module is too large). Needs wasm-bindgen-cli at Cargo.lock's
+  version. Releases attach it as
   `cadrs-v<version>-web.tar.gz`; main's is at https://cadrs.net/app/ (see "Project
   site" below). A page has one
   thread and no `std::fs` or `std` clock, so code it runs (everything but `cadrs_mcp`, the
@@ -77,7 +81,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
 - Cold builds take 4+ minutes. Never run two cargo builds at once.
 - Project site: https://cadrs.net is `site/` (see its README): a page about cadrs in the app's
   twelve languages (`python3 site/build.py target/site`), with the browser build at `/app/` and
-  the documentation at `/docs/`. `.github/workflows/pages.yml` builds and deploys it for every
+  the documentation at `/docs/`, and the owner's page of issues, agents and CI at `/dashboard/`
+  (`site/dashboard/`, reads GitHub's API in the browser). `.github/workflows/pages.yml` builds and deploys it for every
   push to main (also by hand), without waiting for CI; a build that has started is never
   cancelled, and a commit that doesn't build leaves the site as it was. `site/screenshots.sh` retakes its screenshots.
 
@@ -147,5 +152,15 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   (`crates/cadrs_icons/HOWTO.md`); commit the generated SVGs and `src/generated.rs`. Every new
   tool or feature gets its own icon: don't reuse another tool's. Inter font.
   Never copy Onshape's logo, name or icons.
+- Comments: follow the `terse-comments` skill (`.claude/skills/terse-comments/SKILL.md`, from
+  https://github.com/fixed-width/skills, Apache-2.0) whenever you write or change one: one fact
+  the reader cannot get from the code, in one sentence.
 - Units are mm.
+- Pull requests: one that changes what is seen shows it, with screenshots in its description,
+  before and after where that says more. Take them from a scenario's `Screenshot` steps (GPU:
+  `cargo run -r -- --headless --scenario <name>` → `target/scenarios/<name>/`), commit them on
+  the PR's branch in the issue's folder (`issues/<number>/`), or with no issue under
+  `.github/images/pr/<topic>/`, and link each by its raw URL at the commit
+  (`https://github.com/netrondev/cadrs/raw/<sha>/…`), which outlives the branch. With no GPU
+  (a cloud session) say in the description that the screenshots are missing, and why.
 - End commit messages with `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`.

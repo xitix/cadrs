@@ -1,0 +1,30 @@
+// #535: with a sketch tool, a right-click is Esc. The first ends the line chain and keeps the
+// tool, the second leaves the tool, and with no tool it opens the sketch's menu as before.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("L"),
+        ClickWorld(-40, -10),
+        ClickWorld(20, 25),
+        MoveWorld(40, -20),
+        Wait(3),
+        ExpectValue("cursor-badge line", 1.0),
+        RightClick(world(40, -20)),
+        Wait(3),
+        ExpectValue("menus-open", 0.0),
+        ExpectValue("cursor-badge line", 1.0),
+        RightClick(world(40, -20)),
+        Wait(3),
+        ExpectValue("menus-open", 0.0),
+        ExpectValue("cursor-badge sketch", 1.0),
+        RightClick(world(40, -20)),
+        WaitFor("sketch-context-menu"),
+        ExpectValue("menus-open", 1.0),
+        Key("Escape"),
+    ],
+)

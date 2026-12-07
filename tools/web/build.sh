@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds cadrs for the browser into OUT_DIR (default: target/web):
-#   index.html, files.js, cadrs.png,
+#   index.html, files.js, keyboard.js, cadrs.png,
 #   cadrs.js (and its snippets/) and cadrs_bg.wasm.gz: the app drawn with WebGPU,
 #   cadrs_gl.js and cadrs_gl_bg.wasm.gz: the app drawn with WebGL2, and
 #   bundle.tar.gz: the built-in libraries and the sample documents, which the page unpacks into
@@ -26,9 +26,20 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 out="${1:-target/web}"
+# Cargo's build folder: target/, or CARGO_TARGET_DIR (pages.yml keeps one outside the checkout).
+target="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$out"
-# Whole-crate builds, not .cargo/config.toml's incremental ones (smaller and faster code).
+# Whole-crate builds, not .cargo/config.toml's incremental ones (smaller and faster code): for
+# the phone page, as the app's `web` profile (Cargo.toml) says so itself.
 export CARGO_INCREMENTAL=0
+
+# cadmpeg (Import of other CAD programs' files) doubles the module, which a phone's browser then
+# can't hold: the page goes without it, and a dependency that brings it back stops here.
+if cargo tree --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -e normal \
+    | grep -q cadmpeg; then
+    echo "the browser build depends on cadmpeg (cargo tree -p cadrs --no-default-features -i cadrs_cadmpeg)" >&2
+    exit 1
+fi
 
 want="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)"
 have="$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2 || true)"
@@ -44,15 +55,12 @@ fi
 # then shows the GPU passes alone.
 names=(--remove-name-section)
 [[ "${CADRS_WEB_DEBUG:-0}" != 0 ]] && names=()
-# build <cargo features> <the module's name>: both end as target/…/cadrs.wasm, so each is bound
+# build <cargo features> <the module's name>: both end as target/…/web/cadrs.wasm, so each is bound
 # and compressed (the page unpacks it as it downloads, `index.html`) before the next is built.
 build() {
-    cargo build -r --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F "$1"
-    # Do not strip custom sections before wasm-bindgen: `wasm-strip` removes
-    # `__wasm_bindgen_unstable`, which wasm-bindgen needs. Memory is handled by the CI swap and
-    # by building one variant/job at a time.
+    cargo build --profile web --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F "$1"
     wasm-bindgen --target web --no-typescript "${names[@]}" --remove-producers-section \
-        --out-name "$2" --out-dir "$out" target/wasm32-unknown-unknown/release/cadrs.wasm
+        --out-name "$2" --out-dir "$out" "$target"/wasm32-unknown-unknown/web/cadrs.wasm
     gzip -9 -f "$out/$2_bg.wasm"
 }
 only="${CADRS_WEB_ONLY:-}"
@@ -70,12 +78,22 @@ tar --format=ustar --owner=0 --group=0 --mtime=@0 --sort=name -czf "$out/bundle.
 if [[ -z "$only" || "$only" == phone ]]; then
     cargo build -r --locked --target wasm32-unknown-unknown -p cadrs_mobile
     wasm-bindgen --target web --no-typescript "${names[@]}" --remove-producers-section \
-        --out-name cadrs_mobile --out-dir "$out" target/wasm32-unknown-unknown/release/cadrs_mobile.wasm
+        --out-name cadrs_mobile --out-dir "$out" "$target"/wasm32-unknown-unknown/release/cadrs_mobile.wasm
     cp tools/web/mobile.html "$out/phone.html"
     cp tools/web/mobile.html "$out/404.html"
 fi
 
-cp tools/web/index.html tools/web/files.js "$out/"
+cp tools/web/index.html tools/web/files.js tools/web/keyboard.js "$out/"
+# The pages ask for their files as `<file>?v=<this build>`, so a cache that outlives a deploy
+# (the site's proxy keeps scripts for hours, pages not at all) never pairs two builds' files.
+version="$(git rev-parse --short HEAD 2>/dev/null || date +%s)"
+for page in "$out"/index.html "$out"/phone.html "$out"/404.html; do
+    if [[ -f "$page" ]]; then sed -i "s/?v=dev/?v=$version/g" "$page"; fi
+done
+# wasm-bindgen's scripts import their snippets by a path that outlives a change to them.
+for script in "$out"/cadrs.js "$out"/cadrs_gl.js "$out"/cadrs_mobile.js; do
+    if [[ -f "$script" ]]; then sed -i -E "/^import /s#(\./snippets/[^'\"?]*)(['\"])#\1?v=$version\2#" "$script"; fi
+done
 cp assets/icons/cadrs.png "$out/"
 du -h "$out"/*.wasm.gz "$out"/cadrs_mobile_bg.wasm 2>/dev/null || true
 echo "Built $out. Try it: python3 -m http.server -d $out 8080"

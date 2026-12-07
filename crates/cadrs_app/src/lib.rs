@@ -24,6 +24,7 @@ pub mod collab;
 pub mod composite_ui;
 pub mod compute;
 pub mod config_table;
+pub mod configuration_tree;
 pub mod configuration_ui;
 pub mod crash;
 pub mod create_selection;
@@ -76,11 +77,9 @@ pub mod machine_form;
 pub mod manipulator;
 pub mod mass_props;
 pub mod material_dialog;
+pub mod sketch3d_mode;
 pub mod sketch3d_ui;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod solidworks_import;
-#[cfg(target_arch = "wasm32")]
-#[path = "solidworks_import_wasm.rs"]
+pub mod soft_keyboard;
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
@@ -104,6 +103,7 @@ pub mod node_view;
 pub mod notifications;
 pub mod part_batches;
 pub mod part_folders;
+pub mod part_numbering;
 pub mod part_shading;
 pub mod part_tree;
 pub mod parts;
@@ -115,6 +115,7 @@ pub mod plane_display;
 mod preferences_dialog;
 pub mod preferences_ui;
 pub mod properties_dialog;
+pub mod publish_ui;
 pub mod rebuild_indicator;
 pub mod rebuild_rows;
 pub mod reference_manager;
@@ -172,6 +173,7 @@ pub mod top_bar;
 pub mod transform_ui;
 pub mod units_dialog;
 pub mod update;
+pub mod user_machines;
 pub mod variable_studio_area;
 pub mod variables_ui;
 pub mod view_cube;
@@ -179,8 +181,6 @@ pub mod view_options;
 pub mod viewport;
 pub mod viewport_menu;
 pub mod walk;
-#[cfg(target_arch = "wasm32")]
-pub mod web_api;
 pub mod window_title;
 pub mod workspaces;
 
@@ -984,18 +984,6 @@ impl ActiveDocument {
     }
 }
 
-#[derive(Resource, Default)]
-pub struct ViewerMode(pub bool);
-
-#[derive(Resource, Default)]
-pub struct MinimalMode(pub bool);
-
-/// The make3d web app: no public documents and no peer-to-peer sharing. The landing page keeps
-/// only the user's own documents; the network plugin is not added by `cadrs::web`, so the
-/// network button stays hidden.
-#[derive(Resource, Default)]
-pub struct WebLite(pub bool);
-
 pub struct CadrsAppPlugin;
 
 impl Plugin for CadrsAppPlugin {
@@ -1019,9 +1007,7 @@ impl Plugin for CadrsAppPlugin {
             .world_mut()
             .get_resource_or_insert_with(feature_flags::RunFeatureFlags::default);
         run.0.social |= env.social;
-        app.init_resource::<ViewerMode>()
-            .init_resource::<MinimalMode>()
-            .init_state::<AppState>()
+        app.init_state::<AppState>()
             .add_sub_state::<sketch::PartStudioMode>()
             .add_plugins((
                 sketch::SketchPlugin,
@@ -1040,6 +1026,7 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
+            .add_plugins(sketch3d_mode::Sketch3dModePlugin)
             .add_plugins((
                 spacemouse::SpaceMousePlugin,
                 walk::WalkPlugin,
@@ -1101,6 +1088,7 @@ impl Plugin for CadrsAppPlugin {
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
                 config_table::ConfigTablePlugin,
+                configuration_tree::ConfigurationTreePlugin,
             ))
             .add_plugins((
                 appearance::AppearancePlugin,
@@ -1146,6 +1134,7 @@ impl Plugin for CadrsAppPlugin {
                 analysis::AnalysisPlugin,
                 preferences_ui::PreferencesPlugin,
                 gestures::GesturesPlugin,
+                soft_keyboard::SoftKeyboardPlugin,
                 manipulator::ManipulatorPlugin,
             ))
             .add_plugins((

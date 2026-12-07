@@ -61,7 +61,8 @@
   if (new URLSearchParams(location.search).has("phone")) {
     location.replace("phone.html" + location.hash);
   }
-  import { listenForDrops, openFiles } from "./files.js?v=20261203";
+  import { listenForDrops, openFiles } from "./files.js?v=dev";
+  import { touchKeyboard } from "./keyboard.js?v=dev";
 
   const status = document.getElementById("status");
   const message = document.getElementById("message");
@@ -188,6 +189,8 @@
 
   // From the start, so a file dropped while the app loads waits for it instead of replacing the page.
   listenForDrops(document.getElementById("cadrs"));
+  // A phone's keyboard for the app's text fields: the app says where they are.
+  globalThis.cadrsTextFields = touchKeyboard(document.getElementById("cadrs"));
 
   async function start() {
     const kind = await graphics();
@@ -205,8 +208,8 @@
     };
     try {
       const [{ default: init }, module, files] = await Promise.all([
-        import(`./${name}.js?v=20261203`),
-        fetchModule(new URL(`${name}_bg.wasm.gz?v=20261203`, import.meta.url)),
+        import(`./${name}.js?v=dev`),
+        fetchModule(new URL(`${name}_bg.wasm.gz?v=dev`, import.meta.url)),
         openFiles(),
       ]);
       // `cadrs_fs` takes the files from here when the app first reads one.
@@ -225,6 +228,9 @@
         return;
       }
     }
+    // The app's first frames build its schedules and render pipelines, seconds with the page
+    // frozen: the loading screen stays until three of them have been drawn.
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
     status.classList.add("done");
     // Embedded in another page (the site's), the keys stay that page's until the app is clicked.
     if (window.top === window) document.getElementById("cadrs").focus();

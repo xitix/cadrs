@@ -13,6 +13,8 @@ none), `{{shot:name:alt key}}` a screenshot in both themes (`images/<name>-light
 `-dark.webp`, or `<name>.webp` alone; a moving one has `<name>-still-*.webp` too), `{{icon:name}}` one of cadrs_icons' drawings, and
 `{{charts}}` the kernel rankings in `rankings.json` (`rankings.py` fetches them).
 
+`dashboard/` is copied as it is: the owner's page of issues, agents and CI (`/dashboard/`).
+
 The browser build of the app (`app/`) and the documentation (`docs/`) are put beside these
 files by `.github/workflows/pages.yml`.
 """
@@ -212,7 +214,7 @@ def main():
         (folder / "index.html").write_text(render(template, lang, strings, names, rankings))
     for name in ("site.css", "site.js"):
         shutil.copy(SITE / name, out / name)
-    for folder in ("images", "fonts"):
+    for folder in ("images", "fonts", "dashboard"):
         shutil.copytree(SITE / folder, out / folder, dirs_exist_ok=True)
     shutil.copy(ROOT / "assets/icons/cadrs.png", out / "cadrs.png")
     print(f"{out}: {len(strings)} languages ({', '.join(strings)})")

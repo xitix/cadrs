@@ -185,6 +185,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "altium-pcbdoc"
+version = "0.1.5"
+source = "git+https://github.com/dutchman-cad/dutchman-electronics?rev=0b9549c55de6d0536530b797d643fb3192a2d5c5#0b9549c55de6d0536530b797d643fb3192a2d5c5"
+dependencies = [
+ "board-model",
+ "cfb",
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "android-activity"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -620,7 +630,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bevy"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_dylib",
  "bevy_internal",
@@ -630,7 +640,7 @@ dependencies = [
 [[package]]
 name = "bevy_a11y"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "accesskit",
  "bevy_app",
@@ -642,7 +652,7 @@ dependencies = [
 [[package]]
 name = "bevy_android"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "android-activity",
 ]
@@ -650,7 +660,7 @@ dependencies = [
 [[package]]
 name = "bevy_animation"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_animation_macros",
  "bevy_app",
@@ -682,7 +692,7 @@ dependencies = [
 [[package]]
 name = "bevy_animation_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -692,12 +702,12 @@ dependencies = [
 [[package]]
 name = "bevy_annotations"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 
 [[package]]
 name = "bevy_anti_alias"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -719,7 +729,7 @@ dependencies = [
 [[package]]
 name = "bevy_app"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_derive",
  "bevy_ecs",
@@ -740,7 +750,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -781,7 +791,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -792,7 +802,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -817,7 +827,7 @@ dependencies = [
 [[package]]
 name = "bevy_clipboard"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "arboard",
  "bevy_app",
@@ -832,7 +842,7 @@ dependencies = [
 [[package]]
 name = "bevy_color"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_curve",
  "bevy_math",
@@ -848,7 +858,7 @@ dependencies = [
 [[package]]
 name = "bevy_core_pipeline"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -877,7 +887,7 @@ dependencies = [
 [[package]]
 name = "bevy_curve"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "approx",
  "bevy_math",
@@ -891,7 +901,7 @@ dependencies = [
 [[package]]
 name = "bevy_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -901,7 +911,7 @@ dependencies = [
 [[package]]
 name = "bevy_dev_tools"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_animation",
  "bevy_app",
@@ -939,7 +949,7 @@ dependencies = [
 [[package]]
 name = "bevy_diagnostic"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "atomic-waker",
  "bevy_app",
@@ -955,7 +965,7 @@ dependencies = [
 [[package]]
 name = "bevy_dylib"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_internal",
 ]
@@ -963,7 +973,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "arrayvec",
  "bevy_ecs_macros",
@@ -992,7 +1002,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs_macro_logic"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -1003,7 +1013,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_ecs_macro_logic",
  "bevy_macro_utils",
@@ -1015,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "bevy_encase_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "encase_derive_impl",
@@ -1024,7 +1034,7 @@ dependencies = [
 [[package]]
 name = "bevy_extract"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_camera",
@@ -1041,7 +1051,7 @@ dependencies = [
 [[package]]
 name = "bevy_extract_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -1052,7 +1062,7 @@ dependencies = [
 [[package]]
 name = "bevy_feathers"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -1083,12 +1093,12 @@ dependencies = [
 [[package]]
 name = "bevy_fuzzy"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 
 [[package]]
 name = "bevy_gizmos"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1112,7 +1122,7 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1122,7 +1132,7 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos_render"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1152,7 +1162,7 @@ dependencies = [
 [[package]]
 name = "bevy_image"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1178,7 +1188,7 @@ dependencies = [
 [[package]]
 name = "bevy_input"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1194,7 +1204,7 @@ dependencies = [
 [[package]]
 name = "bevy_input_focus"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_camera",
@@ -1211,7 +1221,7 @@ dependencies = [
 [[package]]
 name = "bevy_internal"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_a11y",
  "bevy_android",
@@ -1303,7 +1313,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1330,7 +1340,7 @@ dependencies = [
 [[package]]
 name = "bevy_log"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "android_log-sys",
  "bevy_app",
@@ -1348,7 +1358,7 @@ dependencies = [
 [[package]]
 name = "bevy_macro_utils"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1359,7 +1369,7 @@ dependencies = [
 [[package]]
 name = "bevy_material"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_asset",
  "bevy_derive",
@@ -1381,7 +1391,7 @@ dependencies = [
 [[package]]
 name = "bevy_material_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1391,7 +1401,7 @@ dependencies = [
 [[package]]
 name = "bevy_math"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "approx",
  "bevy_reflect",
@@ -1407,7 +1417,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1440,7 +1450,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1483,7 +1493,7 @@ dependencies = [
 [[package]]
 name = "bevy_picking"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1507,7 +1517,7 @@ dependencies = [
 [[package]]
 name = "bevy_platform"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bytemuck",
  "critical-section",
@@ -1529,7 +1539,7 @@ dependencies = [
 [[package]]
 name = "bevy_post_process"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1555,12 +1565,12 @@ dependencies = [
 [[package]]
 name = "bevy_ptr"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 
 [[package]]
 name = "bevy_reflect"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "assert_type_match",
  "bevy_annotations",
@@ -1588,7 +1598,7 @@ dependencies = [
 [[package]]
 name = "bevy_reflect_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "indexmap",
@@ -1601,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -1659,7 +1669,7 @@ dependencies = [
 [[package]]
 name = "bevy_render_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_extract_macros",
  "bevy_macro_utils",
@@ -1671,7 +1681,7 @@ dependencies = [
 [[package]]
 name = "bevy_scene"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1690,7 +1700,7 @@ dependencies = [
 [[package]]
 name = "bevy_scene_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_ecs_macro_logic",
  "bevy_macro_utils",
@@ -1702,7 +1712,7 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_asset",
  "bevy_platform",
@@ -1718,7 +1728,7 @@ dependencies = [
 [[package]]
 name = "bevy_shape"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "arrayvec",
  "bevy_math",
@@ -1733,7 +1743,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1758,7 +1768,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite_render"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1794,7 +1804,7 @@ dependencies = [
 [[package]]
 name = "bevy_state"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1809,7 +1819,7 @@ dependencies = [
 [[package]]
 name = "bevy_state_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1819,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "bevy_tasks"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -1837,7 +1847,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1864,7 +1874,7 @@ dependencies = [
 [[package]]
 name = "bevy_time"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1878,7 +1888,7 @@ dependencies = [
 [[package]]
 name = "bevy_transform"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1895,7 +1905,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -1932,7 +1942,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_a11y",
  "bevy_app",
@@ -1967,7 +1977,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_widgets"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -1994,7 +2004,7 @@ dependencies = [
 [[package]]
 name = "bevy_utils"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "async-channel",
  "bevy_platform",
@@ -2006,7 +2016,7 @@ dependencies = [
 [[package]]
 name = "bevy_window"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2025,7 +2035,7 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2057,7 +2067,7 @@ dependencies = [
 [[package]]
 name = "bevy_world_serialization"
 version = "0.20.0-dev"
-source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#9980b965028282bff3397766c48b5580eb56a7aa"
+source = "git+https://github.com/rvdende/bevy?branch=cadrs-main#ff5b4cdf7eee2bacaef2b6bba6e5d0e192d6b344"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2223,6 +2233,11 @@ dependencies = [
  "futures-lite",
  "piper",
 ]
+
+[[package]]
+name = "board-model"
+version = "0.1.5"
+source = "git+https://github.com/dutchman-cad/dutchman-electronics?rev=0b9549c55de6d0536530b797d643fb3192a2d5c5#0b9549c55de6d0536530b797d643fb3192a2d5c5"
 
 [[package]]
 name = "bumpalo"
@@ -2667,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2687,11 +2702,12 @@ dependencies = [
  "ctrlc",
  "image",
  "js-sys",
+ "libc",
 ]
 
 [[package]]
 name = "cadrs_app"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "blake3",
@@ -2722,6 +2738,7 @@ dependencies = [
  "hidapi",
  "image",
  "js-sys",
+ "libc",
  "naga",
  "nalgebra",
  "postcard",
@@ -2745,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_cam"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "blake3",
@@ -2762,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_drawing"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2783,13 +2800,14 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_eda"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
  "cadrs_core",
  "cadrs_drawing",
  "cadrs_easyeda",
+ "cadrs_ecad",
  "cadrs_eda",
  "cadrs_fs",
  "cadrs_idf",
@@ -2812,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_render"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2826,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_simulation"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2837,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_social"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "blake3",
@@ -2859,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_variable_studio"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2873,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cadir"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_cadmpeg",
  "cadrs_core",
@@ -2884,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cadmpeg"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -2894,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cam"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "clipper2-rust",
  "earcutr",
@@ -2902,11 +2920,12 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
 name = "cadrs_core"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "base64 0.22.1",
  "bincode",
@@ -2952,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cq2fs"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2960,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_credits"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "blake3",
  "cadrs_social",
@@ -2970,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_drawing"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_fs",
  "cadrs_kernel",
@@ -2987,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_easyeda"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_eda",
  "serde_json",
@@ -2996,8 +3015,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadrs_ecad"
+version = "0.2.11"
+dependencies = [
+ "altium-pcbdoc",
+ "board-model",
+ "cadrs_eda",
+ "gerber",
+ "uuid",
+]
+
+[[package]]
 name = "cadrs_eda"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_fs",
  "clipper2-rust",
@@ -3011,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_fea"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "faer",
  "rayon",
@@ -3020,8 +3050,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadrs_featurescript"
+version = "0.2.11"
+dependencies = [
+ "cadrs_kernel",
+ "nalgebra",
+ "serde_json",
+]
+
+[[package]]
 name = "cadrs_freecad"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_core",
  "cadrs_kernel",
@@ -3036,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_fs"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -3045,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_gpu"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bytemuck",
  "cadrs_gpu_kernels",
@@ -3056,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_gpu_kernels"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "glam 0.33.9",
  "libm",
@@ -3065,7 +3104,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_harness"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_fs",
@@ -3078,21 +3117,21 @@ dependencies = [
 
 [[package]]
 name = "cadrs_icons"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "cadrs_icons_gen"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "cadrs_idf"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "flate2",
  "proptest",
@@ -3102,7 +3141,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_kernel"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_gpu",
  "cadrs_kernel",
@@ -3119,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_kicad"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_eda",
  "cadrs_fs",
@@ -3129,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_libgen"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_eda",
  "uuid",
@@ -3137,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_mcp"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3150,7 +3189,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_mobile"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_fs",
  "cadrs_org",
@@ -3169,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_net"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "bevy_iroh",
@@ -3192,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_onshape"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "base64 0.22.1",
  "cadrs_core",
@@ -3209,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_org"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "blake3",
  "cadrs_fs",
@@ -3220,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_parasolid"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_kernel",
  "cadrs_sldprt",
@@ -3228,7 +3267,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_pcb"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_core",
  "cadrs_eda",
@@ -3241,7 +3280,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_py"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_kernel",
  "nalgebra",
@@ -3251,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_render"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "image",
  "rayon",
@@ -3259,7 +3298,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_router"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bytemuck",
  "cadrs_eda",
@@ -3273,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_router_kernels"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "glam 0.33.9",
  "spirv-std",
@@ -3281,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sheetmetal"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "clipper2-rust",
  "earcutr",
@@ -3294,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sketch"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_kernel",
  "earcutr",
@@ -3309,14 +3348,14 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sldprt"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "cadrs_social"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "blake3",
  "cadrs_fs",
@@ -3342,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_social_net"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "iroh",
  "n0-future",
@@ -3351,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_solidcraft"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_core",
  "cadrs_sheetmetal",
@@ -3362,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_solidworks"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_core",
  "cadrs_kernel",
@@ -3377,7 +3416,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_ui"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bevy",
  "cadrs_fs",
@@ -3393,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_vars"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cadrs_sketch",
  "ron",
@@ -3452,6 +3491,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
 dependencies = [
  "nom 7.1.3",
+]
+
+[[package]]
+name = "cfb"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8a4f8e55be323b378facfcf1f06aa97f6ec17cf4ac84fb17325093aaf62da41"
+dependencies = [
+ "byteorder",
+ "fnv",
+ "uuid",
 ]
 
 [[package]]
@@ -4749,6 +4799,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
+name = "float_next_after"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37007738a80ea34f969af54a3390dd72cacdef654974cfd449c9f6f72dbaac10"
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5169,6 +5225,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30eb1fdc57c1e5cfd11826fe0caec4b9dc7901f3758263bb506228d88c8d9e9a"
+dependencies = [
+ "float_next_after",
+ "geo-types",
+ "geographiclib-rs",
+ "i_overlay",
+ "log",
+ "num-traits",
+ "rand 0.10.3",
+ "rand_pcg",
+ "robust",
+ "rstar",
+ "sif-itree",
+]
+
+[[package]]
+name = "geo-types"
+version = "0.7.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c180387602f8ab649c98dd5e9540e42cdb40a62455fc4790f4d80e15d31daac5"
+dependencies = [
+ "approx",
+ "num-traits",
+ "rstar",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "geographiclib-rs"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7f08910fd98737a6eda7568e7c5e645093e073328eeef49758cfe8b0489c7"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "gerber"
+version = "0.1.5"
+source = "git+https://github.com/dutchman-cad/dutchman-electronics?rev=0b9549c55de6d0536530b797d643fb3192a2d5c5#0b9549c55de6d0536530b797d643fb3192a2d5c5"
+dependencies = [
+ "board-model",
+ "geo",
+ "serde_json",
+]
+
+[[package]]
 name = "gerber-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5584,6 +5691,16 @@ dependencies = [
 
 [[package]]
 name = "heapless"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
+dependencies = [
+ "hash32 0.3.1",
+ "stable_deref_trait",
+]
+
+[[package]]
+name = "heapless"
 version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25ba4bd83f9415b58b4ed8dc5714c76e626a105be4646c02630ad730ad3b5aa4"
@@ -5855,6 +5972,48 @@ dependencies = [
  "tower-service",
  "tracing",
 ]
+
+[[package]]
+name = "i_float"
+version = "1.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "813145bb0ad5b60f55cbbf3c74cdceda1c0a9d253b35c4cc36ae0df7887cb78f"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "i_key_sort"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d73d122b937fca067feb0ad74f62388920272b27c356d4df2d0cfdd59e044cf0"
+
+[[package]]
+name = "i_overlay"
+version = "4.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8dd314b4668e2b3a12508f2e125558c82a6c0a8636fa5107a900f79ce414e450"
+dependencies = [
+ "i_float",
+ "i_key_sort",
+ "i_shape",
+ "i_tree",
+]
+
+[[package]]
+name = "i_shape"
+version = "1.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfa9eac533d7509a8ab87672b60ac610c17240f9ea4851d26227689fdfe349c8"
+dependencies = [
+ "i_float",
+]
+
+[[package]]
+name = "i_tree"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4804bdc1dc124eb7e1aa9e144ecc04096bcf787a10a15fa44af682b51f0f6cce"
 
 [[package]]
 name = "iana-time-zone"
@@ -9766,6 +9925,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rstar"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "421400d13ccfd26dfa5858199c30a5d76f9c54e0dba7575273025b43c5175dbb"
+dependencies = [
+ "heapless 0.8.0",
+ "num-traits",
+ "smallvec",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10247,6 +10417,12 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "sif-itree"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7f45b8998ced5134fb1d75732c77842a3e888f19c1ff98481822e8fbfbf930b"
 
 [[package]]
 name = "signal-hook-registry"

@@ -305,6 +305,8 @@ pub struct MenuItem {
     danger: bool,
     /// The icon in this colour (a folder on the active tab's path).
     icon_color: Option<Color>,
+    /// A small button at the row's end with an action of its own: its name, icon and tooltip.
+    action: Option<Box<(String, Cow<'static, str>, String)>>,
 }
 
 impl MenuItem {
@@ -325,7 +327,20 @@ impl MenuItem {
             planned: false,
             danger: false,
             icon_color: None,
+            action: None,
         }
+    }
+
+    /// A small button at the row's end (a × that deletes what the row names): picking it sends
+    /// a [`MenuAction`] with `name`, not the row's.
+    pub fn action(
+        mut self,
+        name: impl Into<String>,
+        icon: impl Into<Cow<'static, str>>,
+        tooltip: impl Into<String>,
+    ) -> Self {
+        self.action = Some(Box::new((name.into(), icon.into(), tooltip.into())));
+        self
     }
 
     /// Shows a picture in the icon column (an organization's logo), instead of an icon or an
@@ -401,6 +416,16 @@ impl MenuItem {
         self
     }
 
+    /// The item's name (what its [`MenuAction`] says).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The text it shows.
+    pub fn text(&self) -> &str {
+        &self.label
+    }
+
     /// Makes this item open a submenu (shown with an arrow).
     pub fn submenu(mut self, entries: Vec<MenuEntry>) -> Self {
         self.submenu = Some(entries);
@@ -461,6 +486,11 @@ impl Default for ItemLook {
 }
 
 impl Menu {
+    /// The menu's entries, to show as another menu's submenu.
+    pub fn into_entries(self) -> Vec<MenuEntry> {
+        self.entries
+    }
+
     pub fn new(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
             name: name.into(),
@@ -930,6 +960,7 @@ fn item_bundle(
     );
     let small = theme.font(theme.font_sm, FontWeight::NORMAL);
     let has_submenu = item.submenu.is_some();
+    let show_shortcuts = theme.show_shortcuts;
     let MenuItem {
         name,
         label,
@@ -946,6 +977,7 @@ fn item_bundle(
         planned: _,
         danger: _,
         icon_color: _,
+        action,
     } = item;
     let check_color = theme.primary;
     let check_name = format!("{name}-check");
@@ -1087,6 +1119,7 @@ fn item_bundle(
                     ..default()
                 },
             ));
+            let shortcut = shortcut.filter(|_| show_shortcuts);
             if let Some(s) = shortcut.as_ref().filter(|_| look.keycaps) {
                 p.spawn((
                     Node {
@@ -1118,6 +1151,21 @@ fn item_bundle(
                     Name::new(check_name),
                     icon("check", 14.0, check_color),
                     Pickable::IGNORE,
+                ));
+            }
+            if let Some((name, icon_name, tooltip)) = action.map(|a| *a) {
+                p.spawn((
+                    crate::button::IconButton::new(name.clone(), icon_name)
+                        .icon_size(14.0)
+                        .tooltip(tooltip)
+                        .build(&t),
+                    bevy::ui_widgets::observe(move |ev: On<Activate>, mut commands: Commands| {
+                        commands.trigger(MenuAction {
+                            entity: ev.entity,
+                            item: name.clone(),
+                        });
+                        commands.queue(close_all_menus);
+                    }),
                 ));
             }
         })),
@@ -1247,6 +1295,34 @@ pub struct HoverMenuAnchor {
     engaged: bool,
 }
 
+/// What a finger on a touch screen points at ([`crate::gesture::SwipeRole::Point`]): the
+/// buttons whose menu opens under the pointer, and menus' items.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FingerTargets<'w, 's> {
+    buttons: Query<'w, 's, &'static Hovered, With<HoverMenu>>,
+    items: Query<'w, 's, (&'static Hovered, &'static ChildOf), With<MenuItemState>>,
+    popups: Query<'w, 's, &'static Node, With<MenuPopup>>,
+}
+
+impl FingerTargets<'_, '_> {
+    /// Whether the pointer is on a button whose menu opens under it.
+    pub fn on_button(&self) -> bool {
+        self.buttons.iter().any(|h| h.get())
+    }
+
+    /// Whether the pointer is on a menu's item: `landing`, not one of a menu that scrolls,
+    /// where a finger dragged scrolls it.
+    pub fn on_item(&self, landing: bool) -> bool {
+        self.items.iter().any(|(h, parent)| {
+            let scrolls = self
+                .popups
+                .get(parent.parent())
+                .is_ok_and(|n| n.max_height != Val::Auto);
+            h.get() && !(landing && scrolls)
+        })
+    }
+}
+
 /// How many frames the pointer may be off a hover menu and its button before the menu closes
 /// (it crosses the gap between them, and cuts corners).
 const HOVER_MENU_GRACE: u8 = 10;
@@ -1311,8 +1387,17 @@ fn request_hover_menus(
     q: Query<(Entity, &Hovered, Has<InteractionDisabled>), (With<HoverMenu>, Changed<Hovered>)>,
     open: Query<&HoverMenuAnchor>,
     other: Query<(), With<MenuDismissLayer>>,
+    (finger, touching): (
+        Option<Res<crate::gesture::FingerPointer>>,
+        Option<Res<crate::gesture::Touching>>,
+    ),
     mut commands: Commands,
 ) {
+    // A pointer a finger left behind opens nothing: a toolbar rebuilt after a tap puts a new
+    // button under it.
+    if finger.is_some_and(|f| f.0) && !touching.is_some_and(|t| t.fingers.any()) {
+        return;
+    }
     for (entity, hovered, disabled) in &q {
         // (Another menu's layer is over the button while that menu is open.)
         if hovered.get()

@@ -418,3 +418,88 @@ fn empty_operands() {
         assert!(matches!(r, Ok(Shape::Empty)), "{r:?}");
     }
 }
+
+/// A block with a bore, cut by an oblique cylinder of the bore's radius whose wall passes through
+/// the bore's rim on the top face: the rim lies on the tool's surface, and the bore meets the
+/// tool again along a second ellipse that leaves the rim at two points where no face crosses it.
+/// The rim has to be split there, or the cut is left open.
+#[test]
+fn cut_along_a_rim_on_the_tools_wall() {
+    // The block [-20, 20]² × [0, 10] with a bore of radius 5 on the z axis.
+    let (r, h) = (5.0, 10.0);
+    let mut k = NativeKernel::new();
+    let block = k
+        .primitive(&Primitive::block(
+            Point3::new(-20.0, -20.0, 0.0),
+            Point3::new(20.0, 20.0, h),
+        ))
+        .unwrap()
+        .bodies[0];
+    let bore = k
+        .primitive(&Primitive::cylinder(
+            Point3::new(0.0, 0.0, -1.0),
+            Vector3::z(),
+            r,
+            h + 2.0,
+        ))
+        .unwrap()
+        .bodies[0];
+    let a = k.boolean(BoolOp::Subtract, block, &[bore]).unwrap().bodies[0];
+    // The tool: a circle of radius 5 in the plane z = -2 carried along (1/2, 0, 1) up to z = 14.
+    // It is centred on the z axis at z = h, so its wall holds the bore's rim there.
+    let d = Vector3::new(0.5, 0.0, 1.0).normalize();
+    let plane = Plane {
+        origin: Point3::new(-0.5 * (h + 2.0), 0.0, -2.0),
+        x_dir: Vector3::x_axis(),
+        normal: Vector3::z_axis(),
+    };
+    let sketch = Profile::new(
+        plane,
+        vec![Region {
+            outer: Loop {
+                curves: vec![Curve2::Circle {
+                    center: Point2::origin(),
+                    radius: r,
+                    source: None,
+                }],
+            },
+            holes: vec![],
+            source: None,
+        }],
+    );
+    let spec = ExtrudeSpec::blind(nalgebra::Unit::new_normalize(d), 16.0 / d.z);
+    let tool = k.extrude_with(&sketch, &spec).unwrap().bodies[0];
+
+    let cut = k
+        .boolean(BoolOp::Subtract, a, &[tool])
+        .unwrap_or_else(|e| panic!("{e}"))
+        .bodies[0];
+    let out = k.get(cut).unwrap();
+    let issues = out.check_with(CheckLevel::Full);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(out.solids.len(), 1);
+
+    // The tool's part of the block is a slab of area πr² and height h, less what the bore has of
+    // it: at height z the two circles' centres are r − z/2 apart, and they overlap in a lens.
+    let lens = |z: f64| {
+        let dist = r - 0.5 * z;
+        2.0 * r * r * (dist / (2.0 * r)).acos() - 0.5 * dist * (4.0 * r * r - dist * dist).sqrt()
+    };
+    let steps = 2000;
+    let simpson: f64 = (0..=steps)
+        .map(|i| {
+            let w = match i {
+                0 => 1.0,
+                _ if i == steps => 1.0,
+                _ if i % 2 == 1 => 4.0,
+                _ => 2.0,
+            };
+            w * lens(h * i as f64 / steps as f64)
+        })
+        .sum::<f64>()
+        * h
+        / (3.0 * steps as f64);
+    let want = 40.0 * 40.0 * h - 2.0 * PI * r * r * h + simpson;
+    let v = k.mass_properties(cut).unwrap().volume;
+    assert!((v - want).abs() < 1e-6 * want, "volume {v}, want {want}");
+}

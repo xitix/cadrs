@@ -482,3 +482,154 @@ fn a_right_hand_thread_is_right_handed() {
         );
     }
 }
+
+/// The callout a drawing's Hole callout tool writes on the built part's edge at `near`.
+fn callout(b: &rebuild::Build, features: &[Feature], near: [f64; 3]) -> Option<String> {
+    use cadrs_drawing::annotation::{EdgeRef, ModelData, Shape, hole_of, hole_text};
+    let parts: Vec<&Part> = b.parts.iter().collect();
+    let m = ModelData {
+        holes: cadrs_core::views::model_data(&parts, features).1,
+        threaded: cadrs_core::views::thread_callouts(&parts, features),
+        ..Default::default()
+    };
+    let e = EdgeRef {
+        edge: Some(edge_near(&b.parts[0], near).edge),
+        face: None,
+        shape: Shape::Point([0.0, 0.0]),
+    };
+    hole_of(&m, &e).map(|h| hole_text(&Default::default(), h, "").plain())
+}
+
+/// #554: a drawing's Hole callout on an edge of a threaded cylinder reads the Thread feature:
+/// a cosmetic thread on part of a shaft, from either end of the shaft.
+#[test]
+fn a_thread_on_a_shaft_has_a_callout() {
+    let mut st = Studio::new();
+    let s = st.sketch(PlaneRef::Top, vec![circle(5.0)]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        depth: 20.0,
+        depth_expr: "20 mm".into(),
+        ..Default::default()
+    });
+    let shaft = st.parts()[0].clone();
+    assert_eq!(callout(&st.build(), &st.features(), [5.0, 0.0, 20.0]), None);
+    let thread = ThreadFeature {
+        edge: Some(edge_near(&shaft, [5.0, 0.0, 20.0])),
+        length: 12.0,
+        length_expr: "12 mm".into(),
+        cosmetic: true,
+        ..Default::default()
+    };
+    st.add("Cosmetic thread", FeatureKind::Thread(thread));
+    let b = st.build();
+    for z in [20.0, 0.0] {
+        assert_eq!(
+            callout(&b, &st.features(), [5.0, 0.0, z]).as_deref(),
+            Some("M10x1.50 x 12.00")
+        );
+    }
+}
+
+/// #554: a modelled left-hand thread through a plain (extruded) hole: the callout still finds
+/// the hole's wall after the groove cut it, and gives the wall's length as the thread's depth.
+#[test]
+fn a_modelled_thread_in_a_hole_has_a_callout() {
+    let mut st = Studio::new();
+    let s = st.sketch(
+        PlaneRef::Top,
+        vec![
+            SketchOp::AddPolyline {
+                points: vec![
+                    Vec2::new(-10.0, -10.0),
+                    Vec2::new(10.0, -10.0),
+                    Vec2::new(10.0, 10.0),
+                    Vec2::new(-10.0, 10.0),
+                ],
+                closed: true,
+                construction: false,
+                label: "Add rectangle",
+            },
+            circle(4.25),
+        ],
+    );
+    let regions = cadrs_sketch::region::regions(&st.g(s));
+    let plate = regions.iter().find(|r| !r.holes.is_empty()).unwrap();
+    st.extrude(ExtrudeFeature {
+        regions: vec![RegionRef::new(s, plate)],
+        depth: 8.0,
+        depth_expr: "8 mm".into(),
+        ..Default::default()
+    });
+    let block = st.parts()[0].clone();
+    st.add(
+        "Internal thread",
+        FeatureKind::Thread(ThreadFeature {
+            edge: Some(edge_near(&block, [4.25, 0.0, 8.0])),
+            end: ThreadEnd::Full,
+            clockwise: false,
+            ..Default::default()
+        }),
+    );
+    let b = st.build();
+    let parts: Vec<&Part> = b.parts.iter().collect();
+    let all = cadrs_core::views::thread_callouts(&parts, &st.features());
+    let texts: Vec<String> = all
+        .values()
+        .map(|h| cadrs_drawing::annotation::hole_text(&Default::default(), h, "").plain())
+        .collect();
+    assert!(!texts.is_empty());
+    assert!(texts.iter().all(|t| t == "M10x1.50-LH ↧8.00"), "{texts:?}");
+    // An edge of what the groove left of the wall is still there to pick.
+    use cadrs_drawing::annotation::{EdgeRef, ModelData, Shape, hole_of};
+    let m = ModelData {
+        threaded: all,
+        ..Default::default()
+    };
+    let picked = b.parts[0].solid.edges.iter().any(|e| {
+        let r = EdgeRef {
+            edge: Some(e.name),
+            face: None,
+            shape: Shape::Point([0.0, 0.0]),
+        };
+        e.circle.is_some() && hole_of(&m, &r).is_some()
+    });
+    assert!(picked, "no circular edge of the threaded wall");
+}
+
+/// #554: a relief groove splits the shaft's face in two: only the threaded piece has the
+/// callout, with that piece's length.
+#[test]
+fn a_thread_beside_a_relief_groove_keeps_to_its_own_piece() {
+    let mut st = Studio::new();
+    let s = st.sketch(PlaneRef::Top, vec![circle(5.0)]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        depth: 40.0,
+        depth_expr: "40 mm".into(),
+        ..Default::default()
+    });
+    let shaft = st.parts()[0].clone();
+    let face = shaft
+        .solid
+        .faces
+        .iter()
+        .find(|f| f.kind == Some(cadrs_kernel::SurfaceKind::Cylinder))
+        .unwrap()
+        .name;
+    // The same face in two pieces, as a groove from z 26 to 28 leaves it.
+    let mut solid: cadrs_core::solid::Solid = (*shaft.solid).clone();
+    let i = solid.faces.iter().position(|f| f.name == face).unwrap();
+    let mut far = solid.faces[i].clone();
+    far.name.split = 1;
+    for (f, (lo, hi)) in [(&mut solid.faces[i], (28.0, 40.0)), (&mut far, (0.0, 26.0))] {
+        for p in f.loops.iter_mut().flatten() {
+            p[2] = p[2].clamp(lo, hi);
+        }
+    }
+    solid.faces.push(far);
+    let t = cadrs_core::thread::threaded_face(&solid, &edge_near(&shaft, [5.0, 0.0, 40.0]))
+        .expect("the threaded piece");
+    assert_eq!(t.faces, [face]);
+    assert!((t.length - 12.0).abs() < 1e-9 && t.external, "{t:?}");
+}

@@ -827,10 +827,10 @@ fn sync_dialog(
         match (&err, tip) {
             (Some(m), Some(t)) if t.text == *m => {}
             (Some(m), _) => {
-                commands.entity(e).insert(Tooltip::error(m.clone()));
+                commands.entity(e).try_insert(Tooltip::error(m.clone()));
             }
             (None, Some(_)) => {
-                commands.entity(e).remove::<Tooltip>();
+                commands.entity(e).try_remove::<Tooltip>();
             }
             (None, None) => {}
         }

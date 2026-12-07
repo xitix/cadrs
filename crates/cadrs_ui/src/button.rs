@@ -324,7 +324,7 @@ fn on_button_tooltip(
             tooltip = tooltip.link(link);
         }
     }
-    world.commands().entity(ctx.entity).insert(tooltip);
+    world.commands().entity(ctx.entity).try_insert(tooltip);
 }
 
 /// What the app knows about its tools, for their buttons' tooltips: given a button's name and

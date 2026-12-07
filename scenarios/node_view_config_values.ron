@@ -1,0 +1,58 @@
+// Values typed into the node view's configuration table are kept when focus leaves the field
+// without Enter (`crate::config_table`), and a bare number takes its output's unit.
+// 01 An Input Configuration with an output `output`: "7" typed and left by clicking + Output
+//    keeps "7 mm", and the new output `output_2` is added beside it.
+// 02 `output_2` made an Angle, "30" typed and left by a click on the canvas: "30 deg".
+// 03 "9" typed into `output`, then a click straight into `output_2`'s cell: "9 mm" is kept and
+//    the cell clicked still takes the typing ("45" → "45 deg").
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("with-hole"),
+        Wait(20),
+        Click(ui("feature-node-view")),
+        WaitFor("node-canvas"),
+        Wait(40),
+        Click(ui("node-canvas-create")),
+        WaitFor("node-create-input-configuration"),
+        Click(ui("node-create-input-configuration")),
+        WaitFor("node-config-title-edit"),
+        Key("Enter"),
+        WaitFor("node-config-configuration-add-output"),
+        Click(ui("node-config-configuration-add-output")),
+        WaitFor("node-output-output-1"),
+        Click(ui("node-output-output-1")),
+        Key("Ctrl+A"),
+        Type("7"),
+        Click(ui("node-config-configuration-add-output")),
+        WaitFor("node-output-output_2-1"),
+        Wait(10),
+        ExpectText("node-output-output-1", "7 mm"),
+        Wait(10),
+        Screenshot("01-kept-on-add-output"),
+        Click(ui("node-output-output_2-type")),
+        Click(ui("node-output-output_2-type-option-1")),
+        Wait(10),
+        Click(ui("node-output-output_2-1")),
+        Key("Ctrl+A"),
+        Type("30"),
+        Click(ui_at("node-canvas", 0.9, 0.9)),
+        Wait(10),
+        ExpectText("node-output-output_2-1", "30 deg"),
+        ExpectText("node-output-output-1", "7 mm"),
+        Screenshot("02-angle-unit-added"),
+        Click(ui("node-output-output-1")),
+        Key("Ctrl+A"),
+        Type("9"),
+        Click(ui("node-output-output_2-1")),
+        Wait(10),
+        Key("Ctrl+A"),
+        Type("45"),
+        Key("Enter"),
+        Wait(10),
+        ExpectText("node-output-output-1", "9 mm"),
+        ExpectText("node-output-output_2-1", "45 deg"),
+        Screenshot("03-cell-to-cell"),
+    ],
+)

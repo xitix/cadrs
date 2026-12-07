@@ -12,9 +12,11 @@ default-members = [
     "crates/cadrs_cam",
     "crates/cadrs_core",
     "crates/cadrs_drawing",
+    "crates/cadrs_ecad",
     "crates/cadrs_eda",
     "crates/cadrs_easyeda",
     "crates/cadrs_fea",
+    "crates/cadrs_featurescript",
     "crates/cadrs_fs",
     "crates/cadrs_icons",
     "crates/cadrs_idf",
@@ -38,7 +40,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rvdende/cadrs"
@@ -186,6 +188,9 @@ web-time = "1"
 # Bevy stops the app cleanly on Ctrl+C through ctrlc; `termination` makes SIGTERM and SIGHUP (a
 # logout, `kill`) do the same, so they are not taken for crashes (`cadrs_app::crash`).
 ctrlc = { version = "3.4", features = ["termination"] }
+# Whether SIGHUP is ignored at start (under `nohup`), which ctrlc can't tell (`cadrs`'s
+# `stop_on_signals`).
+libc = "0.2"
 # The browser build's glue (`cadrs_fs`, `cadrs`'s page): the versions Bevy and wgpu use.
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -244,6 +249,7 @@ cadrs_eda = { path = "crates/cadrs_eda" }
 cadrs_router = { path = "crates/cadrs_router" }
 cadrs_router_kernels = { path = "crates/cadrs_router_kernels" }
 cadrs_kicad = { path = "crates/cadrs_kicad" }
+cadrs_ecad = { path = "crates/cadrs_ecad" }
 cadrs_easyeda = { path = "crates/cadrs_easyeda" }
 cadrs_idf = { path = "crates/cadrs_idf" }
 cadrs_pcb = { path = "crates/cadrs_pcb" }
@@ -445,6 +451,27 @@ overflow-checks = true
 inherits = "release"
 incremental = true
 codegen-units = 64
+
+# The browser build (tools/web/build.sh), optimised for size: a page keeps the whole module in
+# memory, and a phone's browser ends a tab that takes too much. The crates that compute stay at
+# speed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+incremental = false
+lto = false
+[profile.web.package.cadrs_kernel]
+opt-level = 3
+[profile.web.package.cadrs_sketch]
+opt-level = 3
+[profile.web.package.cadrs_fea]
+opt-level = 3
+[profile.web.package.cadrs_render]
+opt-level = 3
+[profile.web.package.cadrs_router]
+opt-level = 3
+[profile.web.package.cadrs_cam]
+opt-level = 3
 
 [patch.crates-io]
 # wgpu's upload staging in system memory, not the PCIe BAR: gpu-allocator 0.28.0 with one

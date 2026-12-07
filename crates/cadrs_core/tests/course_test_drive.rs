@@ -340,6 +340,7 @@ fn step6_part_number_syncs_both_ways() {
         &mut doc,
         &GenerateMissingPartNumbers {
             owners: vec![owner],
+            scheme: cadrs_core::part_numbering::NumberingScheme::default(),
         },
     )
     .unwrap();
@@ -573,6 +574,7 @@ fn step7_the_drawing() {
     let fields = resolve(&TitleContext {
         reference: &props,
         props: &d.title,
+        sheet_name: &s0.name,
         size: s0.format.size,
         scale: s0.scale,
         projection: d.projection,

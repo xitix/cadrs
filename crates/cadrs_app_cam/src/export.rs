@@ -266,6 +266,9 @@ fn program_text(world: &World, s: &ExportSession) -> Result<Program, String> {
     })
 }
 
+/// The lines of a program its preview shows (a longer text costs every frame's layout).
+const PREVIEW_LINES: usize = 400;
+
 /// What a program for a machine with rotary axes holds its operator to when it is posted
 /// without tool centre point control (off, or the control has none: `tcp_for`): the axis
 /// values are then worked out here, from where the work sits and how long each tool is.
@@ -353,7 +356,11 @@ fn open_dialog(world: &mut World) {
         },
         &[("count", &nc.lines().count().to_string())],
     );
-    let head: String = nc.lines().take(80).collect::<Vec<_>>().join("\n");
+    let head: String = nc
+        .lines()
+        .take(PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
     let theme = world.resource::<Theme>().clone();
     let (tb, tf) = (theme.clone(), theme.clone());
     let mut commands = world.commands();
@@ -461,6 +468,7 @@ fn open_dialog(world: &mut World) {
                 });
                 b.spawn((
                     Name::new("cam-export-preview"),
+                    cadrs_ui::WheelScroll,
                     Node {
                         width: full(),
                         height: Val::Px(220.0),

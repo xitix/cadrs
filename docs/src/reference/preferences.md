@@ -13,6 +13,11 @@ How cadrs looks, and what the 3D view shows.
 - **Color scheme:** System · Light · Dark. Default: System.
 - **Icons:** Coloured · Mono (one colour). Default: Coloured.
 - **UI scale:** 75% · 90% · 100% (display default) · 110% · 125% · 150% · 175% · 200%. Default: 100% (display default).
+- **Toolbar style:** Buttons only · Buttons with labels. Default: Buttons with labels.
+- **Toolbar rows:** 1 · 2 · 3 · 4 · 5. Default: 2.
+- **Keyboard shortcuts:** Show in tools, tooltips and menus, on by default.
+
+  The keys that start a tool, in its corner on the toolbar, in its tooltip and beside it in a menu. Off, they still work; a touch screen has no use for them.
 - **Language:** Afrikaans · Deutsch · English · Español · Français · Italiano · Nederlands · Português (Brasil) · Русский. Default: English.
 
   Takes effect when you press Apply or OK.
@@ -98,7 +103,7 @@ What each choice of Mouse controls does with the mouse:
 
 ## Assembly
 
-How parts move in an assembly.
+How parts move in an assembly, and how parts and assemblies are numbered.
 
 ### Assembly manipulation
 
@@ -106,6 +111,18 @@ How parts move in an assembly.
 - **Snap tolerance:** default 10 deg.
 
   Snap when within the tolerance of an increment. Hold Shift to disable snapping. Increment: 0–180° (0 disables). Tolerance: 0–90°.
+
+### Part numbers
+
+- **Part prefix**
+- **Part suffix**
+- **Assembly prefix**
+- **Assembly suffix**
+- **Digits:** default 6.
+- **Next number:** default 1.
+
+  Shared by all your documents and kept between sessions, so a number is never given twice. It can be raised, not lowered.
+- **Next numbers**
 
 ## Import
 

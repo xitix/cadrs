@@ -878,6 +878,9 @@ impl ViewModel for SheetModel<'_> {
     fn hole(&self, feature: &Uuid) -> Option<&crate::annotation::HoleInfo> {
         self.inner.hole(feature)
     }
+    fn threaded(&self, face: &cadrs_kernel::FaceName) -> Option<&crate::annotation::HoleInfo> {
+        self.inner.threaded(face)
+    }
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
         self.inner.hatch()
     }

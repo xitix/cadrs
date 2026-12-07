@@ -18,6 +18,11 @@ no dependencies.
 - `images/`: the screenshots and the three moving pictures (`tour`, at the top; `cam`; `arm`),
   each an animated WebP for the light and the dark theme with its first frame as a still for a
   visitor who asked for less motion; `tour.gif` is the README's. `screenshots.sh` takes them.
+- `dashboard/`: <https://cadrs.net/dashboard/>, "cadrs Issue Control": the owner's view of the
+  open issues, the agents on them, their pull requests, the CI queue and the runners. One
+  English page that no other page links to, copied as it is. Its script reads GitHub's API from
+  the browser (60 requests an hour without a token, so it refreshes every 15 minutes; a
+  read-only token, kept in the browser's localStorage, makes that every minute).
 - `rankings.json`: the numbers of the two kernel charts, fetched by `rankings.py` from
   [brep-bench](https://brepbench.org) and
   [brep-conformance](https://springcraft-ai.github.io/brep-conformance/): the median time of a

@@ -106,6 +106,9 @@ pub struct Build {
     pub uses: HashMap<FeatureId, Vec<FeatureId>>,
     /// P3H.6: the composite parts (their parts are in `parts` too), in list order.
     pub composites: Vec<crate::transform::Composite>,
+    /// Issue #456: the Publish geometry packages, in list order.
+    #[serde(default)]
+    pub published: Vec<crate::publish::Published>,
     /// P3D.1 (IR5.2): for each feature that failed or warned, the inputs that no longer resolve,
     /// as positions in its main selection list (an extrude's or revolve's regions, then its
     /// whole sketches, then its faces; a fillet's or chamfer's edges and faces). The dialog keeps
@@ -261,6 +264,9 @@ struct State {
     connector_owners: HashMap<FeatureId, PartId>,
     /// The composite parts so far (P3H.6).
     composites: Vec<crate::transform::Composite>,
+    /// The Publish geometry packages so far (issue #456).
+    #[serde(default)]
+    published: Vec<crate::publish::Published>,
     /// The curves of the curve features so far (a Helix, a Projected curve).
     curves: HashMap<FeatureId, crate::surfacing::CurveGeom>,
     /// P3G.4: what each Derived feature so far brought in, and its sketches (placed).
@@ -1000,6 +1006,7 @@ impl Rebuilder {
                 && x.connectors == y.connectors
                 && x.connector_owners == y.connector_owners
                 && x.composites == y.composites
+                && x.published == y.published
                 && x.curves == y.curves
         };
         if !rest_same(was, now) || !rest_same(was, made) || made.planes != was.planes {
@@ -2235,6 +2242,15 @@ impl Rebuilder {
             .filter(|c| state.part(c.part).is_some())
             .cloned()
             .collect();
+        out.published = state
+            .published
+            .iter()
+            .cloned()
+            .map(|mut q| {
+                q.part = q.part.filter(|p| state.part(*p).is_some());
+                q
+            })
+            .collect();
         for (id, why) in &var_errors {
             if !out.errors.iter().any(|(e, _)| e == id)
                 && features.iter().any(|f| f.id == *id && !f.is_part_feature())
@@ -2735,6 +2751,7 @@ impl Rebuilder {
             holes,
             threads: crate::views::threads(&parts, features),
             chamfers: crate::views::chamfers(features),
+            threaded: crate::views::thread_callouts(&parts, features),
             ..Default::default()
         };
         if req.shaded {
@@ -3050,6 +3067,19 @@ impl Rebuilder {
             dots: None,
             uses: Vec::new(),
         };
+        // P3I.6: before the sheet metal cut, which would take a flat-pattern sketch as a 3D one.
+        if let FeatureKind::Extrude(e) = &f.kind
+            && crate::sheetmetal_flat::on_flat(before, &e.sketches())
+        {
+            #[cfg(feature = "brep")]
+            if let Some(x) = crate::sheetmetal_flat::as_flat_extrude(before, e) {
+                return self
+                    .flat_extrude(before, f.id, &f.name, &x, state)
+                    .unwrap_or_else(fail);
+            }
+            // SM14.3: no other Extrude can take one.
+            return fail(crate::sheetmetal_flat::MODEL_SPACE.into());
+        }
         // P3I.5 (SM1.6, SM12): Extrude → Remove, Fillet, Chamfer and Face patterns on an active
         // sheet metal model edit its definition.
         #[cfg(feature = "brep")]
@@ -3081,10 +3111,6 @@ impl Rebuilder {
                     dots: None,
                     uses: Vec::new(),
                 }
-            }
-            // P3I.6 (SM14.3): an ordinary Extrude can't take a flat-pattern sketch.
-            FeatureKind::Extrude(e) if crate::sheetmetal_flat::on_flat(before, &e.sketches()) => {
-                fail(crate::sheetmetal_flat::MODEL_SPACE.into())
             }
             #[cfg(feature = "brep")]
             FeatureKind::Extrude(e) => match self.extrude(before, f.id, e, state) {
@@ -3141,6 +3167,7 @@ impl Rebuilder {
             }
             #[cfg(feature = "brep")]
             FeatureKind::Composite(x) => self.composite(f.id, x, state).unwrap_or_else(fail),
+            FeatureKind::Publish(x) => self.publish(before, f.id, x, state).unwrap_or_else(fail),
             #[cfg(feature = "brep")]
             FeatureKind::Import(x) => match self.import(f.id, x, state) {
                 // (a stand-in for a feature an import couldn't translate: built, and in error)
@@ -3259,7 +3286,7 @@ impl Rebuilder {
             | FeatureKind::CutList(_)
             | FeatureKind::Image(_) => fail("This feature needs the solid-modelling kernel".into()),
             #[cfg(not(feature = "brep"))]
-            FeatureKind::Composite(_) => {
+            FeatureKind::Composite(_) | FeatureKind::Publish(_) => {
                 fail("This feature needs the solid-modelling kernel".into())
             }
             #[cfg(not(feature = "brep"))]
@@ -3572,6 +3599,7 @@ mod kernel_ops {
     mod linked;
     mod pattern;
     mod picture;
+    mod publish;
     mod rib;
     mod sheetmetal;
     mod sheetmetal_features;
@@ -4601,6 +4629,11 @@ mod kernel_ops {
                 let (Some(b), PartKind::Solid) = (p.body, p.part.kind) else {
                     continue;
                 };
+                // A Publish geometry package (#456) is reference geometry: what is built
+                // after it doesn't join or cut it.
+                if state.published.iter().any(|q| q.part == Some(p.part.id)) {
+                    continue;
+                }
                 let Ok(pb) = self.kernel.bounding_box(b) else {
                     continue;
                 };

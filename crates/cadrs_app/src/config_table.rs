@@ -44,9 +44,10 @@ pub struct ConfigTablePlugin;
 impl Plugin for ConfigTablePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ColumnScroll>()
+            .init_resource::<FieldEdit>()
             .add_systems(
                 Update,
-                (reveal_problem_columns, link_columns)
+                (reveal_problem_columns, link_columns, commit_on_blur)
                     .chain()
                     .run_if(in_state(AppState::Document)),
             )
@@ -84,6 +85,9 @@ pub(crate) enum ConfigRole {
     Cell(ConfigInputId, usize, usize),
     RemoveOutput(ConfigInputId, usize),
     RemoveInput(ConfigInputId),
+    /// A Checkbox's own `#name` removed (what read it keeps its value); a Switch output
+    /// stands in for it.
+    RemoveVariable(ConfigInputId),
 }
 
 /// The Part Studio the configuration table's controls under it change.
@@ -184,10 +188,11 @@ fn kind_key(k: cfg::ValueKind) -> &'static str {
 }
 
 /// The kinds a free output can be.
-const FREE_KINDS: [cfg::ColumnKind; 3] = [
+const FREE_KINDS: [cfg::ColumnKind; 4] = [
     cfg::ColumnKind::Length,
     cfg::ColumnKind::Angle,
     cfg::ColumnKind::Number,
+    cfg::ColumnKind::Boolean,
 ];
 
 /// A row of the table.
@@ -537,8 +542,19 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                     ));
                 }
             });
-            if own.is_some() {
-                b.spawn(row());
+            if let Some(out) = &own_row {
+                b.spawn(row()).with_children(|r| {
+                    // (A Value is its `#name`: removing it is removing the input.)
+                    if !is_value {
+                        r.spawn((
+                            ConfigRole::RemoveVariable(id),
+                            IconButton::new(format!("{out}-remove"), "close")
+                                .icon_size(12.0)
+                                .tooltip(tr("node-view-remove-variable"))
+                                .build(t),
+                        ));
+                    }
+                });
             }
             for (j, out) in outs.iter().enumerate() {
                 b.spawn(row()).with_children(|r| {
@@ -1183,7 +1199,22 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
                     c.inputs.len() != n
                 })
             }
+            ConfigRole::RemoveVariable(input) => remove_variable(world, element, input),
             _ => {}
+        }
+    });
+}
+
+/// Removes a Checkbox's own `#name` (what read it keeps the value it shows). A Switch output
+/// (+ Output) does what it did.
+fn remove_variable(world: &mut World, element: ElementId, input: ConfigInputId) {
+    edit_config(world, element, "Edit configuration input", |c, _| {
+        match c.input_mut(input) {
+            Some(i) if !i.no_variable && matches!(i.kind, InputKind::Checkbox { .. }) => {
+                i.no_variable = true;
+                true
+            }
+            _ => false,
         }
     });
 }
@@ -1230,7 +1261,7 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                 });
             }
             // A free output's type: a value that is a number and a unit kept as the number in
-            // the new one ("3 mm" → "3 deg").
+            // the new one ("3 mm" → "3 deg"); to a Switch, on where it isn't 0, and back, 1 or 0.
             ConfigRole::OutputKind(input, j) => {
                 let Some(k) = FREE_KINDS.get(index).copied() else {
                     return;
@@ -1242,16 +1273,23 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                     let cfg::ParamTarget::Free { kind } = &mut p.target else {
                         return false;
                     };
+                    if *kind == k {
+                        return false;
+                    }
                     *kind = k;
                     for v in &mut p.values {
-                        if let cfg::CellValue::Expr(e) = v {
-                            let mut words = e.split_whitespace();
-                            let number = words.next().and_then(|w| w.parse::<f64>().ok());
-                            if let Some(x) = number
-                                && words.count() <= 1
-                            {
-                                *e = cfg::plain(x, k.quantity());
+                        let number = match v {
+                            cfg::CellValue::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+                            cfg::CellValue::Expr(e) => {
+                                let mut words = e.split_whitespace();
+                                let x = words.next().and_then(|w| w.parse::<f64>().ok());
+                                x.filter(|_| words.count() <= 1)
                             }
+                        };
+                        if k == cfg::ColumnKind::Boolean {
+                            *v = cfg::CellValue::Bool(number.is_some_and(|x| x != 0.0));
+                        } else if let Some(x) = number {
+                            *v = cfg::CellValue::Expr(cfg::plain(x, k.quantity()));
                         }
                     }
                     true
@@ -1262,94 +1300,204 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
     });
 }
 
-fn on_config_text(ev: On<TextSubmit>, mut commands: Commands) {
+fn on_config_text(ev: On<TextSubmit>, mut edit: ResMut<FieldEdit>, mut commands: Commands) {
     let (e, value) = (ev.entity, ev.value.trim().to_string());
+    // (Committed now, so leaving the field afterwards doesn't commit it again.)
+    if let Some(ed) = edit.editing.as_mut().filter(|ed| ed.field == e) {
+        ed.at_focus = value.clone();
+        ed.now = value.clone();
+    }
     commands.queue(move |world: &mut World| {
-        let Some((element, role)) = config_role(world, e) else {
-            return;
-        };
-        match role {
-            // An output's `#name`, renamed wherever it is read.
-            ConfigRole::OutputName(input, j) => {
-                let Some(from) = config_of(world, element).and_then(|(c, _)| {
-                    let i = c.input(input)?;
-                    Some(match j {
-                        Some(j) => i.params.get(j)?.name.clone(),
-                        None => i.name.clone(),
-                    })
-                }) else {
-                    return;
-                };
-                if from != value {
-                    run(
-                        world,
-                        &cfg::RenameConfigName {
-                            element,
-                            from,
-                            to: value,
-                        },
-                    );
-                }
-            }
-            // A Value's value (the configuration shown).
-            ConfigRole::Value(input) => {
-                let Some(kind) =
-                    config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
-                        InputKind::Value { kind, .. } => Some(kind),
-                        _ => None,
-                    })
-                else {
-                    return;
-                };
-                let units = world.resource::<ActiveDocument>().doc.units;
-                match units.eval(&value, kind.quantity()) {
-                    Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
-                    Err(err) => {
-                        toast(world, err.to_string());
-                        world.resource_mut::<ActiveDocument>().set_changed();
-                    }
-                }
-            }
-            // An output's value in a configuration: a property's text as typed (empty: not
-            // set), an expression with a bare number taking the unit.
-            ConfigRole::Cell(input, j, row) => {
-                let Some(el) = world.resource::<ActiveDocument>().doc.element(element) else {
-                    return;
-                };
-                let features = el.features().to_vec();
-                let units = world.resource::<ActiveDocument>().doc.units;
-                edit_config(world, element, "Edit configuration table", |c, _| {
-                    let Some(p) = c.input_mut(input).and_then(|i| i.params.get_mut(j)) else {
-                        return false;
-                    };
-                    let kind = p.kind(&features);
-                    let new = match kind {
-                        cfg::ColumnKind::Text => value.clone(),
-                        _ if value.is_empty() => return false,
-                        cfg::ColumnKind::Length => {
-                            cadrs_core::variables::VariableType::Length.with_unit(&value, &units)
-                        }
-                        cfg::ColumnKind::Angle => {
-                            cadrs_core::variables::VariableType::Angle.with_unit(&value, &units)
-                        }
-                        _ => value.clone(),
-                    };
-                    let Some(v) = p.values.get_mut(row) else {
-                        return false;
-                    };
-                    let new = cfg::CellValue::Expr(new);
-                    if *v == new {
-                        return false;
-                    }
-                    *v = new;
-                    true
-                });
-                // (Shown again as it was when nothing changed: an empty value.)
-                world.resource_mut::<ActiveDocument>().set_changed();
-            }
-            _ => {}
+        if let Some((element, role)) = config_role(world, e) {
+            commit_text(world, element, role, value);
         }
     });
+}
+
+/// A table field being typed in: what it showed when focused and what it holds now, kept
+/// apart from the field so a rebuild that despawns it (+ Output clicked) loses nothing.
+struct Editing {
+    field: Entity,
+    element: ElementId,
+    role: ConfigRole,
+    at_focus: String,
+    now: String,
+}
+
+#[derive(Resource, Default)]
+struct FieldEdit {
+    editing: Option<Editing>,
+    /// Text left by a press elsewhere, committed once the pointer is up: committing it on the
+    /// press rebuilds the table, despawning the button pressed before its click completes.
+    pending: Vec<(ElementId, ConfigRole, String)>,
+    /// The table field focused when they were committed (its name and entity), focused again
+    /// once the rebuild has replaced it; frames left to wait.
+    refocus: Option<(String, Entity, u8)>,
+}
+
+/// Leaving a table field after typing in it commits what was typed, as Enter does.
+#[allow(clippy::too_many_arguments)]
+fn commit_on_blur(
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+    mut edit: ResMut<FieldEdit>,
+    q_pointers: Query<&bevy::picking::pointer::PointerPressState>,
+    q_text: Query<(Entity, &bevy::text::EditableText, &Name), With<cadrs_ui::TextInputField>>,
+    q_role: Query<&ConfigRole>,
+    q_element: Query<&ConfigElement>,
+    q_parent: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if let Some((name, old, frames)) = edit.refocus.take() {
+        if focus.get() == Some(old) && q_text.contains(old) {
+            if frames > 0 {
+                edit.refocus = Some((name, old, frames - 1));
+            }
+        } else if focus.get().is_none_or(|e| e == old)
+            && let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name)
+        {
+            focus.set(field, bevy::input_focus::FocusCause::Navigated);
+        }
+    }
+    let now = focus.get();
+    let text_of = |e: Entity| q_text.get(e).ok().map(|(_, t, _)| t.value().to_string());
+    if let Some(ed) = edit.editing.as_mut()
+        && let Some(t) = text_of(ed.field)
+    {
+        ed.now = t;
+    }
+    if let Some(ed) = edit.editing.take_if(|ed| now != Some(ed.field)) {
+        let value = ed.now.trim().to_string();
+        if value != ed.at_focus.trim() {
+            edit.pending.push((ed.element, ed.role, value));
+        }
+    }
+    let held = q_pointers.iter().any(|p| p.is_any_pressed());
+    if !held && !edit.pending.is_empty() {
+        let pending = std::mem::take(&mut edit.pending);
+        commands.queue(move |world: &mut World| {
+            for (element, role, value) in pending {
+                commit_text(world, element, role, value);
+            }
+        });
+        if let Some((field, _, name)) = now.and_then(|e| q_text.get(e).ok()) {
+            edit.refocus = Some((name.as_str().to_string(), field, 30));
+        }
+    }
+    if edit.editing.is_some() {
+        return;
+    }
+    let Some(field) = now else {
+        return;
+    };
+    let Some(shown) = text_of(field) else {
+        return;
+    };
+    let role = std::iter::once(field)
+        .chain(q_parent.iter_ancestors(field))
+        .take(16)
+        .find_map(|e| q_role.get(e).ok().cloned());
+    let element = q_parent
+        .iter_ancestors(field)
+        .take(16)
+        .find_map(|e| q_element.get(e).ok().map(|c| c.0));
+    if let (
+        Some(role @ (ConfigRole::OutputName(..) | ConfigRole::Value(_) | ConfigRole::Cell(..))),
+        Some(element),
+    ) = (role, element)
+    {
+        edit.editing = Some(Editing {
+            field,
+            element,
+            role,
+            at_focus: shown.clone(),
+            now: shown,
+        });
+    }
+}
+
+/// Commits `value`, typed into a table's field for `role`.
+fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: String) {
+    match role {
+        // An output's `#name`, renamed wherever it is read.
+        ConfigRole::OutputName(input, j) => {
+            let Some(from) = config_of(world, element).and_then(|(c, _)| {
+                let i = c.input(input)?;
+                Some(match j {
+                    Some(j) => i.params.get(j)?.name.clone(),
+                    None => i.name.clone(),
+                })
+            }) else {
+                return;
+            };
+            if from != value {
+                run(
+                    world,
+                    &cfg::RenameConfigName {
+                        element,
+                        from,
+                        to: value,
+                    },
+                );
+            }
+        }
+        // A Value's value (the configuration shown).
+        ConfigRole::Value(input) => {
+            let Some(kind) =
+                config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
+                    InputKind::Value { kind, .. } => Some(kind),
+                    _ => None,
+                })
+            else {
+                return;
+            };
+            let units = world.resource::<ActiveDocument>().doc.units;
+            match units.eval(&value, kind.quantity()) {
+                Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
+                Err(err) => {
+                    toast(world, err.to_string());
+                    world.resource_mut::<ActiveDocument>().set_changed();
+                }
+            }
+        }
+        // An output's value in a configuration: a property's text as typed (empty: not
+        // set), an expression with a bare number taking the unit.
+        ConfigRole::Cell(input, j, row) => {
+            let Some(el) = world.resource::<ActiveDocument>().doc.element(element) else {
+                return;
+            };
+            let features = el.features().to_vec();
+            let units = world.resource::<ActiveDocument>().doc.units;
+            edit_config(world, element, "Edit configuration table", |c, _| {
+                let Some(p) = c.input_mut(input).and_then(|i| i.params.get_mut(j)) else {
+                    return false;
+                };
+                let kind = p.kind(&features);
+                let new = match kind {
+                    cfg::ColumnKind::Text => value.clone(),
+                    _ if value.is_empty() => return false,
+                    cfg::ColumnKind::Length => {
+                        cadrs_core::variables::VariableType::Length.with_unit(&value, &units)
+                    }
+                    cfg::ColumnKind::Angle => {
+                        cadrs_core::variables::VariableType::Angle.with_unit(&value, &units)
+                    }
+                    _ => value.clone(),
+                };
+                let Some(v) = p.values.get_mut(row) else {
+                    return false;
+                };
+                let new = cfg::CellValue::Expr(new);
+                if *v == new {
+                    return false;
+                }
+                *v = new;
+                true
+            });
+            // (Shown again as it was when nothing changed: an empty value.)
+            world.resource_mut::<ActiveDocument>().set_changed();
+        }
+        _ => {}
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

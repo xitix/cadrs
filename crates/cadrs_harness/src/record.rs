@@ -90,6 +90,8 @@ pub fn record(world: &mut World, out_dir: &Path, step: &Step) {
             | Step::TouchDrag(..)
             | Step::TouchHoldDrag(..)
             | Step::TwoFingerDrag(..)
+            | Step::TouchMove(_)
+            | Step::Twist(..)
             | Step::Pinch(..)
     );
     for (x, y) in step.pixel_positions() {

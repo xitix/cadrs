@@ -139,25 +139,15 @@ pub fn field_text(kind: &PatternKind, field: PatternField) -> Option<String> {
     })
 }
 
-/// A pattern number as its editor opens on it, and how many of its characters are the number
-/// (selected, so typing replaces it and keeps the unit).
-fn editor_text(kind: &PatternKind, field: PatternField) -> Option<(String, usize)> {
+/// A pattern number as its editor opens on it, all selected: typing replaces the unit too, so
+/// "1in" typed over "10 mm" reads as an inch, not "1in mm".
+fn editor_text(kind: &PatternKind, field: PatternField) -> Option<String> {
     let v = kind.value(field)?;
-    let text = match field {
+    Some(match field {
         PatternField::Count { .. } => v.to_string(),
         PatternField::Spacing { .. } => format_with_unit(v, Quantity::Length),
         PatternField::Angle => format_with_unit(v, Quantity::Angle),
-    };
-    let number = text
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-'))
-        .count();
-    let select = if number == 0 {
-        text.chars().count()
-    } else {
-        number
-    };
-    Some((text, select))
+    })
 }
 
 /// A count as typed: a whole number of instances, at least 1 (as the pattern dialog reads it).
@@ -314,7 +304,7 @@ fn kind_of(world: &World, owner: Option<PatternId>) -> Option<PatternKind> {
 /// Opens the editor on a pattern number (closing any other).
 pub fn open_editor(world: &mut World, owner: Option<PatternId>, field: PatternField) {
     close_editor(world, false);
-    let Some((text, select)) = kind_of(world, owner).and_then(|k| editor_text(&k, field)) else {
+    let Some(text) = kind_of(world, owner).and_then(|k| editor_text(&k, field)) else {
         return;
     };
     let theme = world.resource::<Theme>().clone();
@@ -329,9 +319,7 @@ pub fn open_editor(world: &mut World, owner: Option<PatternId>, field: PatternFi
     };
     let entity = world
         .spawn((
-            DimEdit::new("sketch-pattern-edit", text)
-                .select_prefix(select)
-                .build(&theme),
+            DimEdit::new("sketch-pattern-edit", text).build(&theme),
             Visibility::Hidden,
             ZIndex(6),
         ))
@@ -622,9 +610,9 @@ mod tests {
             label_name(None, PatternField::Angle),
             "sketch-pattern-draft-angle"
         );
-        // The editor opens on the number, selected; the unit stays.
-        assert_eq!(editor_text(&kind, count).unwrap(), ("4".into(), 1));
-        assert_eq!(editor_text(&kind, spacing2).unwrap(), ("10 mm".into(), 2));
+        // The editor opens on the value with its unit, all of it selected.
+        assert_eq!(editor_text(&kind, count).unwrap(), "4");
+        assert_eq!(editor_text(&kind, spacing2).unwrap(), "10 mm");
     }
 
     /// #346: a number typed on the sketch edits the pattern as its dialog does: a count makes

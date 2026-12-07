@@ -944,7 +944,7 @@ fn sync_toggles(
         shows.0 = want;
         commands
             .entity(e)
-            .insert(Tooltip::new(toggle_tooltip(want)));
+            .try_insert(Tooltip::new(toggle_tooltip(want)));
         for c in children.iter() {
             if let Ok(mut icon) = icons.get_mut(c) {
                 icon.name = want.icon().into();

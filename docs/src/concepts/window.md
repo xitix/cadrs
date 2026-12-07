@@ -83,11 +83,11 @@ See [Editing together](../under-the-hood/editing-together.md) and
 
 ## Feature list
 
-The first button of the toolbar shows or hides the list on the left of the view: a Part Studio's
-features and parts, or an assembly's instances and mates.
+The list on the left of the view holds a Part Studio's features and parts, or an assembly's
+instances and mates.
 
-- A click hides the list, and the view takes its room. Another click brings it back.
-- The chevron on the button points up while the list is shown, and down while it is hidden.
+- The small triangle in the list's top left corner hides the list, and the view takes its room.
+- The small button left in its place shows the list again.
 - Drag the short line at the list's right edge to make the list wider or narrower.
 
 A Part Studio's list starts with **Default geometry**: the origin and the planes Top, Front and
@@ -118,8 +118,10 @@ See [Keeping up to date](linking.md#keeping-up-to-date).
 New folder, at the head of a Part Studio's feature list and of an assembly's **Instances** list,
 puts the selected rows in a folder. A closed folder is one row, which shortens a long list.
 
-- In a Part Studio, select the features first. They go into a new folder where the first of them
-  was. With nothing selected the button does nothing.
+- In a Part Studio, select the features first, then click the button or press
+  <kbd>Ctrl</kbd>+<kbd>G</kbd>. They go into a new folder where the first of them was. The folder
+  opens selected, with its name selected: type a name and press <kbd>Enter</kbd>. With nothing
+  selected nothing happens.
 - In an assembly, type the **Folder name** and press <kbd>Enter</kbd>. With nothing selected the
   folder is empty, at the end of the list.
 - Drag rows onto a folder, or between the rows of an open one, to add them to it.
@@ -362,6 +364,7 @@ On a **touch screen**:
 - A tap is a click, and two taps a double-click.
 - One finger dragged rotates a 3D view, and scrolls a list, a panel or a dialog.
 - Two fingers moved together pan the view, and pinched they zoom about the point between them.
+  Turned about each other they roll a 3D view, unless **Keep camera up** is on.
 - Where a drag belongs to a tool, one finger is the left mouse button: in a sketch, on a
   drawing's sheet, a schematic or a board, on a handle such as an arrow, and on a part of an
   assembly (which it drags). Two fingers still move the view there.
@@ -369,10 +372,23 @@ On a **touch screen**:
   A ring shows when the finger has been held long enough.
 - Touch and hold, then drag: the left mouse button anywhere. This selects by a box in a Part
   Studio, where one finger otherwise rotates the view, and moves a slider or a dialog.
+- A finger that lands on a toolbar button with a menu, or on a menu's item, and is dragged
+  lights up the item under it; the one it lifts on is chosen.
+- A tooltip shows while a finger is held on its button, not after a tap.
+- In a sketch, the points and the constraints' marks are drawn larger and picked from further
+  off than under a mouse. A tap on the length shown beside a line just drawn edits it.
 
-A finger that scrolls changes no number as the wheel does over a number field. cadrs has no
-on-screen keyboard of its own: typing needs a keyboard, or the system's on-screen one where it
-can be called up (a phone's browser shows none for cadrs).
+A finger that scrolls changes no number as the wheel does over a number field.
+
+In a browser, a tap on a text field brings up the phone's or tablet's own keyboard: digits for
+a number's field, and letters after a second tap on it, for a variable or a unit.
+
+A feature's dialog (a sketch's, an extrude's) folds down to its title with the arrow at the
+title's left, out of the view's way on a small screen. A window as narrow as a phone held
+upright is drawn a little smaller, so more of the toolbar fits across it; the toolbar scrolls
+sideways for the rest. **Preferences › Interface › Keyboard shortcuts** hides the shortcuts
+shown on tools, in tooltips and in menus, which a touch screen has no use for: the browser
+version starts with them hidden.
 
 ## Bill of materials
 

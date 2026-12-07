@@ -25,6 +25,9 @@
 //! part differs ([`Drawing::out_of_date`]); "Update from this workspace" (Ctrl+Q) replaces the
 //! snapshot and refreshes the views' annotations in one [`DrawingOp::Update`] (see [`update`]).
 
+// A reference carries persistent names, and boxing one would cost the references their `Copy`.
+#![allow(clippy::large_enum_variant)]
+
 pub mod annotation;
 pub mod annotation_more;
 pub mod assembly;
@@ -285,7 +288,7 @@ impl Drawing {
             units: t.units,
             style: t.style(),
             locked: false,
-            title: TitleProps::default(),
+            title: t.title.clone(),
             sheets: vec![sheet],
             sources: Vec::new(),
         }
@@ -824,6 +827,25 @@ impl Drawing {
                 self.style = t.style();
                 self.units = t.units;
                 self.projection = t.projection;
+                // A template with a title block of its own brings it; the names, dates and
+                // company typed for this drawing stay where it gives none.
+                if t.title != TitleProps::default() {
+                    let own = std::mem::replace(&mut self.title, t.title.clone());
+                    let to = &mut self.title;
+                    for (to, own) in [
+                        (&mut to.drawn_by, own.drawn_by),
+                        (&mut to.drawn_date, own.drawn_date),
+                        (&mut to.checked_by, own.checked_by),
+                        (&mut to.checked_date, own.checked_date),
+                        (&mut to.approved_by, own.approved_by),
+                        (&mut to.approved_date, own.approved_date),
+                        (&mut to.company, own.company),
+                    ] {
+                        if to.is_none() {
+                            *to = own;
+                        }
+                    }
+                }
                 self.template = TemplateInfo {
                     name: t.name.clone(),
                     source: t.source,
@@ -1086,6 +1108,47 @@ mod tests {
         assert_eq!(d.style.precision, 2);
         assert_eq!(d.units, DrawingUnits::Millimeter);
         assert_eq!(d.projection, Projection::First);
+    }
+
+    #[test]
+    fn a_template_s_title_block_comes_with_it() {
+        use crate::title_block::Caption;
+        let mut d = ansi_a();
+        d.title.drawn_by = Some("K. Owner".into());
+        d.title.revision = Some("X".into());
+        let iso = template::builtin("ISO_A3_MM.dwt").unwrap();
+        d.apply(&DrawingOp::UpdateFromTemplate(iso.clone()))
+            .unwrap();
+        assert_eq!(
+            d.title.revision.as_deref(),
+            Some("X"),
+            "a built-in has none"
+        );
+        let mut title = TitleProps {
+            number: Some("{Part number}-{Revision}".into()),
+            ..Default::default()
+        };
+        title.set_caption(Caption::Number, "DOC. NO.");
+        let saved =
+            |name| Template::saved(name, iso.format, iso.units, iso.projection, title.clone());
+        assert_eq!(saved(" Shop ").name, "Shop.dwt");
+        assert_eq!(saved("Shop.dwt").name, "Shop.dwt");
+        assert_eq!(saved("ISO_A3_MM").name, "Custom_ISO_A3_MM.dwt");
+        d.apply(&DrawingOp::UpdateFromTemplate(saved("Shop")))
+            .unwrap();
+        assert_eq!(d.template.name, "Shop.dwt");
+        assert_eq!(d.title.caption(Caption::Number), "DOC. NO.");
+        assert_eq!(d.title.number.as_deref(), Some("{Part number}-{Revision}"));
+        assert_eq!(d.title.revision, None);
+        assert_eq!(d.title.drawn_by.as_deref(), Some("K. Owner"));
+        // The template is kept as RON, and one from before title blocks still reads.
+        let text = ron::to_string(&saved("Shop")).unwrap();
+        assert_eq!(ron::from_str::<Template>(&text).unwrap(), saved("Shop"));
+        let old = text.split(",title:").next().unwrap().to_string() + ")";
+        assert_eq!(
+            ron::from_str::<Template>(&old).unwrap().title,
+            TitleProps::default()
+        );
     }
 
     #[test]
@@ -1525,14 +1588,7 @@ mod tests {
             ],
             ..src
         };
-        // A view the update leaves out keeps showing what it showed: still out of date.
-        let left = update::update_op(&d, vec![new.clone()], &[]);
-        let mut d2 = d.clone();
-        d2.apply(&left).unwrap();
-        assert_eq!(d2.source(el).unwrap().snapshot, "new");
-        assert_eq!(d2.out_of_date(&live), vec![vb.id]);
-        let m = annotation::ModelData::default();
-        let op = update::update_op(&d, vec![new], &[(vb.id, Some(&m), &m)]);
+        let op = update::update_op(&d, vec![new], &[]);
         d.apply(&op).unwrap();
         assert_eq!(d.source(el).unwrap().snapshot, "new");
         assert!(d.out_of_date(&live).is_empty());

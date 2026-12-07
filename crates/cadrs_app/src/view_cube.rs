@@ -224,6 +224,18 @@ struct CubeCamera;
 #[derive(Component)]
 struct CubeImageNode;
 
+/// Whether the pointer is on the ball.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct OnBall<'w, 's> {
+    q: Query<'w, 's, &'static Hovered, With<CubeImageNode>>,
+}
+
+impl OnBall<'_, '_> {
+    pub(crate) fn get(&self) -> bool {
+        self.q.iter().any(|h| h.get())
+    }
+}
+
 /// A standard view, and the knob on the ball that turns to it.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CubeFace {
@@ -1591,7 +1603,7 @@ fn view_menu(st: ViewMenuState) -> cadrs_ui::Menu {
         .align_end()
         .min_width(222.0)
         .item_height(23.0)
-        .item(I::new("view-isometric", tr("view-menu-isometric")).shortcut("Shift+7"))
+        .item(I::new("view-isometric", tr("view-menu-isometric")).shortcut("Numpad 0"))
         .item(I::new("view-dimetric", tr("view-menu-dimetric")))
         .item(I::new("view-trimetric", tr("view-menu-trimetric")))
         .separator()

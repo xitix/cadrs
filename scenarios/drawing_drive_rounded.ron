@@ -19,7 +19,7 @@ Scenario(
         Key("Escape"),
         Key("Escape"),
         Click(ui("sketch-dialog-accept")),
-        Key("Shift+7"),
+        Key("Numpad0"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Click(xyz(5, 5, 0)),
@@ -71,7 +71,6 @@ Scenario(
         Key("Ctrl+A"),
         Type("2.3622"),
         Key("Enter"),
-        Wait(90),
         ExpectValue("undo-steps", 7),
     ],
 )

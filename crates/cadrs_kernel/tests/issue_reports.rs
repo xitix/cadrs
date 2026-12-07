@@ -15,6 +15,11 @@
 //!   up to the other, and the two joined: slots from narrow to wider than the torus's hole.
 //! - #482: a tapered cylinder lofted between two circles, its rims rounded and shelled, against
 //!   the same cylinder extruded and drafted.
+//! - #515: the foot of a post on a plate whose walls are tangent to the post, rounded; and the
+//!   foot of a stadium post and the floor of a stadium pocket, whose own flat sides are no such
+//!   walls.
+//! - #574: a disc swept up from a block's top along a path that bulges sideways and comes back,
+//!   cut by rings and discs about the disc's own circle, narrower, the same size and wider.
 //!
 //! A test that fails today is `#[ignore]`d with the gap it waits on, as the springrep suites'.
 
@@ -1574,6 +1579,812 @@ fn a_lofted_frustum_rounds_and_shells_as_the_drafted_one() {
                     }
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// #515: the foot of a post on a plate whose side walls are tangent to the post.
+
+/// A plate `h` thick round two posts (radius `ra` at the origin, `rb` at (0, `d`)), its walls
+/// the posts' common tangents, the posts standing `up` above z = 0, their seams at the angle
+/// `seam` from X.
+fn posts_on_a_plate(k: &mut NativeKernel, [ra, rb, d, h, up]: [f64; 5], seam: f64) -> BodyId {
+    let (s, c) = ((ra - rb) / d, (1.0 - ((ra - rb) / d).powi(2)).sqrt());
+    let outline = [
+        (ra * c, ra * s),
+        (rb * c, d + rb * s),
+        (-rb * c, d + rb * s),
+        (-ra * c, ra * s),
+    ];
+    let plate = polygon(k, &outline, h);
+    let mut post = |y: f64, r: f64| {
+        let turned = Plane {
+            origin: Point3::new(0.0, y, 0.0),
+            x_dir: nalgebra::Unit::new_normalize(Vector3::new(seam.cos(), seam.sin(), 0.0)),
+            ..Plane::top()
+        };
+        rod(k, turned, (0.0, 0.0), r, up)
+    };
+    let (a, b) = (post(0.0, ra), post(d, rb));
+    k.boolean(BoolOp::Union, plate, &[a, b]).unwrap().bodies[0]
+}
+
+/// What a fillet of radius `r` adds round the foot of a post of radius `a`, over the `sweep` of
+/// it between two walls tangent to the post: at `rho` from the axis each wall takes
+/// acos(a/rho) off the sweep.
+fn foot_between_tangent_walls(a: f64, sweep: f64, r: f64) -> f64 {
+    // rho = a + r·u², smooth at the post, where the walls' part grows as a square root.
+    integral(
+        |u| {
+            let x = r * u * u;
+            let rho = a + x;
+            let height = r - (r * r - (r - x) * (r - x)).max(0.0).sqrt();
+            height * rho * (sweep - 2.0 * (a / rho).acos()) * 2.0 * r * u
+        },
+        0.0,
+        1.0,
+        20_000,
+    )
+}
+
+/// Issue #515: the fillet round the foot ran on past the plate's walls as a fin in the air. It
+/// ends flush with them, wherever the post's seam is: clear of the foot, at either end of it, or
+/// in it (near an end, the fillet's end running back past it).
+#[test]
+fn a_foot_between_walls_tangent_to_its_post_rounds_flush_with_them() {
+    let dims @ [ra, rb, d, h, _]: [f64; 5] = [30.0, 15.0, 80.0, 14.1, 48.58];
+    let lean = ((ra - rb) / d).asin();
+    for (at, a, sweep) in [(0.0, ra, PI - 2.0 * lean), (d, rb, PI + 2.0 * lean)] {
+        for seam in [0.0, lean, 0.5 * PI, PI - lean, -0.5 * PI] {
+            for r in [0.5, 2.0, 5.0, 8.0] {
+                let what = format!("post of radius {a}, seam at {seam}, r {r}");
+                let mut k = NativeKernel::new();
+                let b = posts_on_a_plate(&mut k, dims, seam);
+                let foot: Vec<EdgeId> = k
+                    .edges(b)
+                    .unwrap()
+                    .iter()
+                    .filter(|e| {
+                        let m = e.mid;
+                        (m.z - h).abs() < 1e-6 && (m.x.hypot(m.y - at) - a).abs() < 1e-6
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                assert!(!foot.is_empty(), "{what}: no foot");
+                let want = foot_between_tangent_walls(a, sweep, r);
+                // A conic as round as the circle, which the blend tool builds (not yet where the
+                // seam splits the foot).
+                if foot.len() == 1 {
+                    let rho = 0.5f64.sqrt() / (1.0 + 0.5f64.sqrt());
+                    let spec = FilletSpec {
+                        profile: FilletProfile::Conic { rho },
+                        ..FilletSpec::radius(r)
+                    };
+                    let f = k
+                        .fillet_with(b, &foot, &spec)
+                        .unwrap_or_else(|e| panic!("{what}, conic: {e}"))
+                        .bodies[0];
+                    sound(&k, f, &what);
+                    let added = volume(&k, f) - volume(&k, b);
+                    close(added, want, 1e-5 * want, &format!("{what}, conic"));
+                }
+                let f = k
+                    .fillet_with(b, &foot, &FilletSpec::radius(r))
+                    .unwrap_or_else(|e| panic!("{what}: {e}"));
+                sound(&k, f.bodies[0], &what);
+                let added = volume(&k, f.bodies[0]) - volume(&k, b);
+                close(added, want, 1e-6 * want, &what);
+                for (_, o) in &f.history.generated {
+                    assert!(
+                        matches!(o, Origin::FromEdge { body, edge } if *body == b && foot.contains(edge)),
+                        "{what}: a face from {o:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The outline of a post symmetric about X and Y, its sides upright where it crosses X.
+#[derive(Debug, Clone, Copy)]
+enum PostOutline {
+    /// An ellipse of semi-axes `a` along X and `b` along Y, its seam at the parameter `seam`.
+    Ellipse { a: f64, b: f64, seam: f64 },
+    /// A cubic spline over y > 0 and its mirror image: `a` from the centre along X, `3b/4` of
+    /// its poles' height `b` along Y.
+    Spline { a: f64, b: f64 },
+    /// The same as one closed spline, starting at the side.
+    Closed { a: f64, b: f64 },
+}
+
+impl PostOutline {
+    fn curves(self) -> Vec<Curve2> {
+        match self {
+            Self::Ellipse { a, b, seam } => vec![Curve2::EllipseArc {
+                center: Point2::origin(),
+                major_radius: a,
+                minor_radius: b,
+                rotation: 0.0,
+                start: seam,
+                sweep: 2.0 * PI,
+                source: None,
+            }],
+            Self::Closed { a, b } => vec![Curve2::Spline {
+                degree: 3,
+                knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+                poles: [
+                    (a, 0.0),
+                    (a, b),
+                    (-a, b),
+                    (-a, 0.0),
+                    (-a, -b),
+                    (a, -b),
+                    (a, 0.0),
+                ]
+                .map(|(x, y)| Point2::new(x, y))
+                .to_vec(),
+                weights: vec![],
+                source: None,
+            }],
+            Self::Spline { a, b } => [1.0, -1.0]
+                .map(|s| Curve2::Bezier {
+                    poles: [(s * a, 0.0), (s * a, s * b), (-s * a, s * b), (-s * a, 0.0)]
+                        .map(|(x, y)| Point2::new(x, y)),
+                    source: None,
+                })
+                .to_vec(),
+        }
+    }
+
+    /// Half its width along X.
+    fn half_width(self) -> f64 {
+        match self {
+            Self::Ellipse { a, .. } | Self::Spline { a, .. } | Self::Closed { a, .. } => a,
+        }
+    }
+
+    /// Its point and derivative at `t`, from the side (0) to the top (1).
+    fn at(self, t: f64) -> (Vector2<f64>, Vector2<f64>) {
+        match self {
+            Self::Ellipse { a, b, .. } => {
+                let (s, c) = (0.5 * PI * t).sin_cos();
+                (
+                    Vector2::new(a * c, b * s),
+                    Vector2::new(-a * s, b * c) * (0.5 * PI),
+                )
+            }
+            Self::Spline { a, b } | Self::Closed { a, b } => {
+                let (t, u) = (0.5 * t, 1.0 - 0.5 * t);
+                (
+                    Vector2::new(
+                        a * (u * u * (u + 3.0 * t) - t * t * (t + 3.0 * u)),
+                        3.0 * b * t * u,
+                    ),
+                    Vector2::new(-6.0 * a * t * u, 1.5 * b * (u - t)),
+                )
+            }
+        }
+    }
+
+    /// What a fillet of radius `r` adds round its foot over y > 0, between walls at its sides.
+    fn foot(self, r: f64) -> f64 {
+        let a = self.half_width();
+        // The length within the walls of the outline's offset by `x`: the outline's own from
+        // where the offset meets the wall, and x for each radian it turns.
+        let within = |x: f64| {
+            let off = |t: f64| {
+                let (p, d) = self.at(t);
+                p.x + x * d.y / d.norm()
+            };
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..60 {
+                let m = 0.5 * (lo + hi);
+                if off(m) > a { lo = m } else { hi = m }
+            }
+            let d = self.at(lo).1;
+            let length = integral(|t| self.at(t).1.norm(), lo, 1.0, 200);
+            2.0 * (length + x * d.y.atan2(-d.x))
+        };
+        // x = r·u², as in [`foot_between_tangent_walls`].
+        integral(
+            |u| {
+                let x = r * u * u;
+                let height = r - (r * r - (r - x) * (r - x)).max(0.0).sqrt();
+                height * within(x) * 2.0 * r * u
+            },
+            0.0,
+            1.0,
+            2_000,
+        )
+    }
+}
+
+/// The fillet of radius `r` round the foot of a post of this outline, on a plate whose walls are
+/// tangent to its sides, ends flush with them.
+fn a_foot_rounds_flush(outline: PostOutline, r: f64) {
+    let what = format!("{outline:?}, r {r}");
+    let (a, h) = (outline.half_width(), 14.0);
+    let mut k = NativeKernel::new();
+    let plate = polygon(&mut k, &[(a, 0.0), (a, 80.0), (-a, 80.0), (-a, 0.0)], h);
+    let post = prism(&mut k, Plane::top(), outline.curves(), 48.0);
+    let b = k.boolean(BoolOp::Union, plate, &[post]).unwrap().bodies[0];
+    let foot: Vec<EdgeId> = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| (e.mid.z - h).abs() < 1e-6 && e.curve != CurveKind::Line)
+        .map(|e| e.id)
+        .collect();
+    assert!(!foot.is_empty(), "{what}: no foot");
+    let f = k
+        .fillet_with(b, &foot, &FilletSpec::radius(r))
+        .unwrap_or_else(|e| panic!("{what}: {e}"))
+        .bodies[0];
+    sound(&k, f, &what);
+    let want = outline.foot(r);
+    close(volume(&k, f) - volume(&k, b), want, 1e-4 * want, &what);
+}
+
+#[test]
+fn a_foot_between_walls_tangent_to_an_elliptical_post_rounds_flush_with_them() {
+    for (a, b) in [(30.0, 20.0), (20.0, 30.0)] {
+        for seam in [0.0, 0.5 * PI, PI, -0.5 * PI] {
+            for r in [2.0, 5.0] {
+                a_foot_rounds_flush(PostOutline::Ellipse { a, b, seam }, r);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_foot_between_walls_tangent_to_a_spline_post_rounds_flush_with_them() {
+    for (a, b) in [(30.0, 30.0), (20.0, 40.0)] {
+        for r in [2.0, 5.0] {
+            a_foot_rounds_flush(PostOutline::Spline { a, b }, r);
+            a_foot_rounds_flush(PostOutline::Closed { a, b }, r);
+        }
+    }
+}
+
+#[test]
+#[ignore = "a seam leaves a piece of the foot shorter than the fillet's end runs back over, and the pieces (B-splines) aren't joined"]
+fn a_foot_of_an_elliptical_post_split_by_its_seam_near_a_wall_rounds_flush() {
+    for seam in [0.1, PI - 0.1] {
+        a_foot_rounds_flush(
+            PostOutline::Ellipse {
+                a: 30.0,
+                b: 20.0,
+                seam,
+            },
+            5.0,
+        );
+    }
+}
+
+/// A stadium on Top: half circles of radius `a` about the origin and (0, `l`), joined by lines.
+fn stadium(a: f64, l: f64) -> Vec<Curve2> {
+    let p = |x: f64, y: f64| Point2::new(x, y);
+    let arc = |y: f64, start_angle: f64| Curve2::Arc {
+        center: p(0.0, y),
+        radius: a,
+        start_angle,
+        sweep: PI,
+        source: None,
+    };
+    vec![
+        line(p(a, 0.0), p(a, l)),
+        arc(l, 0.0),
+        line(p(-a, l), p(-a, 0.0)),
+        arc(0.0, PI),
+    ]
+}
+
+/// What a fillet of radius `r` adds in the corner between a floor and the wall on a stadium
+/// (radius `a`, straights `l`) all the way round, the fillet `side` of the wall (1 outside it,
+/// −1 inside).
+fn stadium_corner(a: f64, l: f64, r: f64, side: f64) -> f64 {
+    let height = |x: f64| r - (r * r - (r - x) * (r - x)).max(0.0).sqrt();
+    let ring = integral(|x| height(x) * 2.0 * PI * (a + side * x), 0.0, r, 200_000);
+    ring + 2.0 * l * r * r * (1.0 - PI / 4.0)
+}
+
+/// A conic as round as the circle between faces at a right angle, which the blend tool builds.
+fn round_conic(r: f64) -> FilletSpec {
+    let rho = 0.5f64.sqrt() / (1.0 + 0.5f64.sqrt());
+    FilletSpec {
+        profile: FilletProfile::Conic { rho },
+        ..FilletSpec::radius(r)
+    }
+}
+
+/// The edges of `b` at height `z` round a stadium of radius `a` and straights `l`.
+fn stadium_rim(k: &NativeKernel, b: BodyId, z: f64, a: f64, l: f64) -> Vec<EdgeId> {
+    k.edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            let m = e.mid;
+            (m.z - z).abs() < 1e-6 && m.x.abs() < a + 1e-6 && m.y > -a - 1e-6 && m.y < l + a + 1e-6
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// A post's own flat side, which its foot runs on along after an arc, is no wall to cut the
+/// fill at (#515's cut took it for one, and a conic fillet lost the fill beyond it).
+#[test]
+fn the_foot_of_a_stadium_post_rounds_whole_past_its_flat_sides() {
+    let (a, l, h) = (10.0, 30.0, 10.0);
+    for r in [2.0, 4.0] {
+        for (name, spec) in [("round", FilletSpec::radius(r)), ("conic", round_conic(r))] {
+            let what = format!("stadium post, {name}, r {r}");
+            let mut k = NativeKernel::new();
+            let plate = polygon(
+                &mut k,
+                &[(-50.0, -50.0), (50.0, -50.0), (50.0, 80.0), (-50.0, 80.0)],
+                h,
+            );
+            let post = prism(&mut k, Plane::top(), stadium(a, l), 40.0);
+            let b = k.boolean(BoolOp::Union, plate, &[post]).unwrap().bodies[0];
+            let foot = stadium_rim(&k, b, h, a, l);
+            assert_eq!(foot.len(), 4, "{what}: the foot");
+            let f = k
+                .fillet_with(b, &foot, &spec)
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            sound(&k, f, &what);
+            let want = stadium_corner(a, l, r, 1.0);
+            close(volume(&k, f) - volume(&k, b), want, 1e-5 * want, &what);
+        }
+    }
+}
+
+/// The same inside a pocket: its floor's rim rounded, also as tight as the pocket's ends, where
+/// each end's fill is a quarter ball.
+#[test]
+fn the_floor_of_a_stadium_pocket_rounds_whole_past_its_flat_walls() {
+    let (a, l, floor) = (3.0, 12.0, 3.0);
+    for r in [1.0, 3.0] {
+        for (name, spec) in [("round", FilletSpec::radius(r)), ("conic", round_conic(r))] {
+            let what = format!("stadium pocket, {name}, r {r}");
+            let mut k = NativeKernel::new();
+            let block = polygon(
+                &mut k,
+                &[(-20.0, -20.0), (20.0, -20.0), (20.0, 30.0), (-20.0, 30.0)],
+                8.0,
+            );
+            let at = Plane {
+                origin: Point3::new(0.0, 0.0, floor),
+                ..Plane::top()
+            };
+            let pocket = prism(&mut k, at, stadium(a, l), 8.0);
+            let b = k
+                .boolean(BoolOp::Subtract, block, &[pocket])
+                .unwrap()
+                .bodies[0];
+            let rim = stadium_rim(&k, b, floor, a, l);
+            assert_eq!(rim.len(), 4, "{what}: the floor's rim");
+            let f = k
+                .fillet_with(b, &rim, &spec)
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            sound(&k, f, &what);
+            let want = stadium_corner(a, l, r, -1.0);
+            close(volume(&k, f) - volume(&k, b), want, 1e-5 * want, &what);
+        }
+    }
+}
+
+/// The outline through `corners` (anticlockwise) with corner k rounded to `radii[k]`, each arc
+/// tangent to the two sides there and turning the way they turn.
+fn rounded_polygon(corners: &[(f64, f64)], radii: &[f64]) -> Vec<Curve2> {
+    let n = corners.len();
+    let at = |k: usize| Vector2::new(corners[k % n].0, corners[k % n].1);
+    let dir = |k: usize| (at(k + 1) - at(k)).normalize();
+    // Where corner k's arc leaves the side before it and joins the side after, its centre and
+    // its turn.
+    let round = |k: usize| {
+        let r = radii[k % n];
+        let (a, b) = (dir(k + n - 1), dir(k));
+        let turn = a.perp(&b).atan2(a.dot(&b));
+        let t = r * (0.5 * turn.abs()).tan();
+        let leave = at(k) - a * t;
+        let centre = leave + Vector2::new(-a.y, a.x) * r * turn.signum();
+        (leave, at(k) + b * t, centre, turn)
+    };
+    (0..n)
+        .flat_map(|k| {
+            let (leave, join, centre, turn) = round(k);
+            let from = leave - centre;
+            [
+                Curve2::Arc {
+                    center: centre.into(),
+                    radius: radii[k],
+                    start_angle: from.y.atan2(from.x),
+                    sweep: turn,
+                    source: None,
+                },
+                line(join.into(), round(k + 1).0.into()),
+            ]
+        })
+        .collect()
+}
+
+/// brep-bench's fillet/l-pocket-floor-round-as-tight-as-its-corners: an L-shaped pocket's floor
+/// rounded to the radius of its five convex corners, round a re-entrant corner of radius 3. The
+/// blend tool builds it, and #515's cut took the pocket's flat walls for end walls.
+#[test]
+fn the_floor_of_an_l_pocket_rounds_as_tight_as_its_corners() {
+    let mut k = NativeKernel::new();
+    let block = polygon(
+        &mut k,
+        &[(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)],
+        8.0,
+    );
+    let outline = rounded_polygon(
+        &[
+            (-12.0, -12.0),
+            (12.0, -12.0),
+            (12.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 12.0),
+            (-12.0, 12.0),
+        ],
+        &[1.0, 1.0, 1.0, 3.0, 1.0, 1.0],
+    );
+    let at = Plane {
+        origin: Point3::new(0.0, 0.0, 3.0),
+        ..Plane::top()
+    };
+    let pocket = prism(&mut k, at, outline, 5.0);
+    let b = k
+        .boolean(BoolOp::Subtract, block, &[pocket])
+        .unwrap()
+        .bodies[0];
+    let rim: Vec<EdgeId> = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| (e.mid.z - 3.0).abs() < 1e-6)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(rim.len(), 12, "the floor's rim");
+    let f = k
+        .fillet_with(b, &rim, &FilletSpec::radius(1.0))
+        .unwrap()
+        .bodies[0];
+    sound(&k, f, "L pocket");
+    let want = 10700.0 - 38.0 * PI / 3.0 - 0.5 * PI * PI;
+    close(volume(&k, f), want, 1e-6 * want, "L pocket");
+}
+
+/// CADEvolve 191: a sphere's cap with its rim chamfered. The rim's old circle stayed in the
+/// body's arrays, used by no face, and was listed as an edge of the part.
+#[test]
+fn a_chamfered_rim_leaves_no_edge_without_faces() {
+    let mut k = DefaultKernel::new();
+    let ball = k
+        .primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius: 12.0,
+            axis: Vector3::z_axis(),
+            seam: Vector3::x_axis(),
+        })
+        .unwrap()
+        .bodies[0];
+    let slab = k
+        .primitive(&Primitive::Box {
+            min: Point3::new(-12.0, -12.0, 8.0),
+            max: Point3::new(12.0, 12.0, 12.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let cap = k.boolean(BoolOp::Intersect, ball, &[slab]).unwrap().bodies[0];
+    let rim: Vec<EdgeId> = k
+        .edges(cap)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.faces[0] != e.faces[1] && e.faces[1].is_some())
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(rim.len(), 1);
+    let opts = ChamferOpts::new(ChamferSpec::EqualDistance(0.5));
+    let cut = k.chamfer_with(cap, &rim, &opts).unwrap().bodies[0];
+    assert!(k.edges(cut).unwrap().iter().all(|e| e.faces[0].is_some()));
+    // (Onshape's volume for this cap, as `cadquery::tests::chamfered_sphere_rims_as_parasolid`.)
+    let v = k.mass_properties(cut).unwrap().volume;
+    assert!((v - 531.1410166167934).abs() < 1e-6, "{v}");
+}
+
+/// CADEvolve 3424: a ball half in a block's side, its poles on the side and its seam in the
+/// half that shows. The half's round face came in two, either side of the seam, each with a
+/// pole edge of its own at either pole.
+#[test]
+fn half_a_ball_through_its_poles_has_one_round_face() {
+    let mut k = DefaultKernel::new();
+    let ball = k
+        .primitive(&Primitive::Sphere {
+            center: Point3::new(3.0, 1.0, 0.5),
+            radius: 0.5,
+            axis: Vector3::z_axis(),
+            seam: Vector3::x_axis(),
+        })
+        .unwrap()
+        .bodies[0];
+    let block = k
+        .primitive(&Primitive::Box {
+            min: Point3::new(-3.0, 0.0, 0.0),
+            max: Point3::new(3.0, 3.0, 2.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let joined = k.boolean(BoolOp::Union, block, &[ball]).unwrap().bodies[0];
+    assert_eq!(k.faces(joined).unwrap().len(), 7);
+    let m = k.mass_properties(joined).unwrap();
+    let half = std::f64::consts::PI / 12.0;
+    assert!((m.volume - (36.0 + half)).abs() < 1e-9, "{}", m.volume);
+    let bump = k.boolean(BoolOp::Subtract, ball, &[block]).unwrap().bodies[0];
+    assert_eq!(k.faces(bump).unwrap().len(), 2);
+}
+
+/// CADEvolve 4138: a ball with a hole down through its pole, cut in two across its middle and
+/// joined again. Its round face's two pieces are one face as they lie, their seams end to end.
+#[test]
+fn a_holed_ball_s_halves_join_into_one_round_face() {
+    let mut k = DefaultKernel::new();
+    let ball = k
+        .primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius: 10.0,
+            axis: Vector3::z_axis(),
+            seam: Vector3::x_axis(),
+        })
+        .unwrap()
+        .bodies[0];
+    let drill = k
+        .primitive(&Primitive::Cylinder {
+            base: Point3::new(0.0, 0.0, 0.0),
+            axis: Vector3::z_axis(),
+            radius: 1.0,
+            height: 20.0,
+        })
+        .unwrap()
+        .bodies[0];
+    let holed = k.boolean(BoolOp::Subtract, ball, &[drill]).unwrap().bodies[0];
+    let faces = k.faces(holed).unwrap().len();
+    let volume = k.mass_properties(holed).unwrap().volume;
+    let above = k
+        .primitive(&Primitive::Box {
+            min: Point3::new(-20.0, -20.0, 5.0),
+            max: Point3::new(20.0, 20.0, 20.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let top = k
+        .boolean(BoolOp::Intersect, holed, &[above])
+        .unwrap()
+        .bodies[0];
+    let bottom = k.boolean(BoolOp::Subtract, holed, &[above]).unwrap().bodies[0];
+    let joined = k.boolean(BoolOp::Union, top, &[bottom]).unwrap().bodies[0];
+    let kinds: Vec<_> = k
+        .faces(joined)
+        .unwrap()
+        .iter()
+        .map(|f| (f.kind, f.area))
+        .collect();
+    assert_eq!(kinds.len(), faces, "{kinds:?}");
+    let v = k.mass_properties(joined).unwrap().volume;
+    assert!((v - volume).abs() < 1e-6 * volume, "{v} vs {volume}");
+}
+
+/// CADEvolve 3648: an elliptic window half a millimetre wide cut into a dome of radius 12
+/// across its seam. The seam's quarter circle was sampled every 1.2 mm against the window's
+/// side, both its crossings fell between two samples, and the cut left an open shell.
+#[test]
+fn a_narrow_elliptic_window_across_a_ball_s_seam_is_cut() {
+    let mut k = DefaultKernel::new();
+    let ball = k
+        .primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius: 12.0,
+            axis: Vector3::z_axis(),
+            seam: Vector3::x_axis(),
+        })
+        .unwrap()
+        .bodies[0];
+    // (A dome: a whole ball would be turned to put its seam elsewhere.)
+    let below = k
+        .primitive(&Primitive::Box {
+            min: Point3::new(-13.0, -13.0, -13.0),
+            max: Point3::new(13.0, 13.0, 0.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let ball = k.boolean(BoolOp::Subtract, ball, &[below]).unwrap().bodies[0];
+    // (On the plane tangent to the dome at 15° up its seam, cut a millimetre in.)
+    let up = 15f64.to_radians();
+    let out = Vector3::new(up.cos(), 0.0, up.sin());
+    let window = Profile::new(
+        Plane {
+            origin: Point3::from(out * 12.0),
+            x_dir: Vector3::y_axis(),
+            normal: nalgebra::Unit::new_normalize(-out),
+        },
+        vec![Region {
+            outer: Loop {
+                curves: vec![Curve2::Ellipse {
+                    center: Point2::origin(),
+                    major_radius: 0.5,
+                    minor_radius: 0.25,
+                    rotation: 0.0,
+                    source: None,
+                }],
+            },
+            holes: vec![],
+            source: None,
+        }],
+    );
+    let cutter = k.extrude(&window, Extent::Blind(1.0)).unwrap().bodies[0];
+    let before = k.mass_properties(ball).unwrap().volume;
+    let cut = k.boolean(BoolOp::Subtract, ball, &[cutter]).unwrap().bodies[0];
+    let taken = before - k.mass_properties(cut).unwrap().volume;
+    // (The window's prism less the sliver between the tangent plane and the ball.)
+    let prism = std::f64::consts::PI * 0.5 * 0.25;
+    assert!(taken < prism && taken > prism - 0.01, "{taken}");
+    assert_eq!(k.faces(cut).unwrap().len(), 4);
+}
+
+// ---------------------------------------------------------------------------------------------
+// #574: a sweep that bulges out of its base circle, cut by tools about that circle.
+
+/// The sweep's disc and the block's top, and the height the sweep ends at.
+const BULGE_R: f64 = 5.0;
+const BULGE_Z: (f64, f64) = (10.0, 20.0);
+
+/// How far the bulging sweep's section is from the Z axis at `t` of its path, the height
+/// there, and the height's rate.
+fn bulge_at(t: f64) -> (f64, f64, f64) {
+    let u = 1.0 - t;
+    let x = 4.5 * t * u;
+    let z = 10.0 + 9.0 * t * u * u + 21.0 * t * t * u + 10.0 * t * t * t;
+    let dz = 9.0 * (u * u - 2.0 * t * u) + 21.0 * (2.0 * t * u - t * t) + 30.0 * t * t;
+    (x, z, dz)
+}
+
+/// The area two discs of radii `a` and `b` share, their centres `d` apart.
+fn discs_share(a: f64, b: f64, d: f64) -> f64 {
+    let small = a.min(b);
+    if d <= (a - b).abs() {
+        return PI * small * small;
+    }
+    if d >= a + b {
+        return 0.0;
+    }
+    let half = |r: f64, other: f64| {
+        let x = (d * d + r * r - other * other) / (2.0 * d);
+        r * r * (x / r).acos() - x * (r * r - x * x).sqrt()
+    };
+    half(a, b) + half(b, a)
+}
+
+/// The volume of the bulging sweep within `r` of the Z axis.
+fn bulge_within(r: f64) -> f64 {
+    integral(
+        |t| {
+            let (x, _, dz) = bulge_at(t);
+            discs_share(BULGE_R, r, x) * dz
+        },
+        0.0,
+        1.0,
+        2000,
+    )
+}
+
+/// A 40 × 40 block 10 high with a disc of radius 5 swept up from its top to z = 20, keeping
+/// its orientation, along a path that leaves the Z axis by up to 1.125 and returns to it.
+fn block_with_bulging_sweep(k: &mut NativeKernel) -> BodyId {
+    let s = 20.0;
+    let block = polygon(k, &[(-s, -s), (s, -s), (s, s), (-s, s)], BULGE_Z.0);
+    let top = Plane {
+        origin: Point3::new(0.0, 0.0, BULGE_Z.0),
+        ..Plane::top()
+    };
+    let disc = Curve2::Circle {
+        center: Point2::origin(),
+        radius: BULGE_R,
+        source: None,
+    };
+    let region = Region {
+        outer: Loop { curves: vec![disc] },
+        holes: vec![],
+        source: None,
+    };
+    let path = PathCurve::Bezier3 {
+        poles: vec![
+            Point3::new(0.0, 0.0, 10.0),
+            Point3::new(1.5, 0.0, 13.0),
+            Point3::new(1.5, 0.0, 17.0),
+            Point3::new(0.0, 0.0, 20.0),
+        ],
+        weights: vec![],
+    };
+    let spec = SweepSpec {
+        body: BodyKind::Solid,
+        path: vec![path],
+        control: SweepControl::KeepOrientation,
+        corners: Default::default(),
+        faces: vec![],
+    };
+    let sweep = k
+        .sweep_with(&Profile::new(top, vec![region]), &spec)
+        .unwrap()
+        .bodies[0];
+    k.boolean(BoolOp::Union, block, &[sweep]).unwrap().bodies[0]
+}
+
+/// The region between the circles of radii `inner` (0: none) and `outer` about the origin on
+/// the block's top, extruded up to the sweep's end.
+fn bulge_tool(k: &mut NativeKernel, inner: f64, outer: f64) -> BodyId {
+    let circle = |r: f64| Loop {
+        curves: vec![Curve2::Circle {
+            center: Point2::origin(),
+            radius: r,
+            source: None,
+        }],
+    };
+    let region = Region {
+        outer: circle(outer),
+        holes: if inner > 0.0 {
+            vec![circle(inner)]
+        } else {
+            vec![]
+        },
+        source: None,
+    };
+    let top = Plane {
+        origin: Point3::new(0.0, 0.0, BULGE_Z.0),
+        ..Plane::top()
+    };
+    k.extrude(
+        &Profile::new(top, vec![region]),
+        Extent::Blind(BULGE_Z.1 - BULGE_Z.0),
+    )
+    .unwrap()
+    .bodies[0]
+}
+
+/// Issue #574: a Remove whose wall ran through or round the sweep's base circle took the
+/// sweep's side face whole, as all outside the tool (nothing removed) or all inside it (the
+/// sweep gone). The tools here are rings and discs about that circle.
+#[test]
+fn a_cut_about_a_bulging_sweeps_base_circle_takes_its_share() {
+    let mut whole = NativeKernel::new();
+    let body = block_with_bulging_sweep(&mut whole);
+    let all = volume(&whole, body);
+    let sweep = bulge_within(100.0);
+    close(all, 16000.0 + sweep, 0.05, "the block and its sweep");
+    for (inner, outer) in [
+        (5.0, 7.0),
+        (4.9, 7.0),
+        (5.1, 7.0),
+        (4.0, 7.0),
+        (0.0, 5.0),
+        (0.0, 5.5),
+        (0.0, 4.5),
+    ] {
+        let what = format!("cut by r {inner}…{outer}");
+        let mut k = NativeKernel::new();
+        let body = block_with_bulging_sweep(&mut k);
+        let tool = bulge_tool(&mut k, inner, outer);
+        // (What a Remove with no parts chosen asks first: none, and it has nothing to cut.)
+        assert!(k.overlaps(body, tool).unwrap(), "{what}: they overlap");
+        let cut = k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies;
+        let left: f64 = cut.iter().map(|&b| volume(&k, b)).sum();
+        let removed = bulge_within(outer) - bulge_within(inner);
+        close(all - left, removed, 1e-3, &what);
+        for &b in &cut {
+            sound(&k, b, &what);
         }
     }
 }

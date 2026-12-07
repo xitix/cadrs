@@ -592,6 +592,8 @@ fn uses_view(step: &Step) -> bool {
         | Step::Tap(t)
         | Step::TouchHold(t)
         | Step::TouchDown(t)
+        | Step::TouchMove(t)
+        | Step::Twist(t, ..)
         | Step::Pinch(t, ..) => view(t),
         Step::Drag(a, b)
         | Step::RightDrag(a, b)
@@ -747,6 +749,20 @@ fn expand(world: &mut World, step: &Step) -> Result<Vec<Vec<Op>>, String> {
             ])
         }
         Step::TouchDown(t) => vec![vec![Op::Touch(0, Started, resolve(world, t)?)], vec![]],
+        Step::TouchMove(t) => {
+            let (a, b) = (world.resource::<Runner>().pointer, resolve(world, t)?);
+            let mut f: Vec<Vec<Op>> = (1..=TOUCH_MOVES)
+                .map(|i| {
+                    vec![Op::Touch(
+                        0,
+                        Moved,
+                        a.lerp(b, i as f32 / TOUCH_MOVES as f32),
+                    )]
+                })
+                .collect();
+            f.push(vec![]);
+            f
+        }
         Step::TouchUp => {
             let at = world.resource::<Runner>().pointer;
             touch_frames(vec![vec![Op::Touch(0, Ended, at)]])
@@ -781,6 +797,25 @@ fn expand(world: &mut World, step: &Step) -> Result<Vec<Vec<Op>>, String> {
         Step::Pinch(t, from, to) => {
             let at = resolve(world, t)?;
             two_fingers(at, at, *from, *to)
+        }
+        Step::Twist(t, apart, degrees) => {
+            let at = resolve(world, t)?;
+            let fingers = |turned: f32| {
+                let half = Vec2::from_angle((degrees * turned).to_radians()) * apart / 2.0;
+                (at - half, at + half)
+            };
+            let (l, r) = fingers(0.0);
+            let mut f = vec![
+                vec![Op::Touch(0, Started, l)],
+                vec![Op::Touch(1, Started, r)],
+            ];
+            for i in 1..=TOUCH_MOVES {
+                let (l, r) = fingers(i as f32 / TOUCH_MOVES as f32);
+                f.push(vec![Op::Touch(0, Moved, l), Op::Touch(1, Moved, r)]);
+            }
+            let (l, r) = fingers(1.0);
+            f.push(vec![Op::Touch(0, Ended, l), Op::Touch(1, Ended, r)]);
+            touch_frames(f)
         }
         Step::KeyDown(k) | Step::KeyUp(k) => {
             let key = match parse_single(k) {

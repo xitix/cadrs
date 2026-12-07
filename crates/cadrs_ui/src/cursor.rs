@@ -11,14 +11,20 @@
 //! The result is [`CursorState`], which sets the primary window's [`CursorIcon`]. Screenshots
 //! cannot show OS cursors, so the scenario harness draws a software sprite of
 //! [`CursorState::kind`] at the synthetic pointer (see `cadrs_harness::cursor`).
+//!
+//! [`CursorBadge`] is a small icon beside the cursor: the tool a click in the view would use
+//! (#547). It is a UI node (`cursor-badge`) that follows the pointer, so screenshots show it.
 
 use bevy::picking::hover::Hovered;
+use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button as WidgetButton;
 use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 
+use crate::icon::Icon;
 use crate::input::TextInputFrame;
+use crate::theme::Theme;
 
 pub struct CursorPlugin;
 
@@ -26,9 +32,10 @@ impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CursorRequest>()
             .init_resource::<CursorState>()
+            .init_resource::<CursorBadge>()
             .add_systems(
                 PostUpdate,
-                (resolve_cursor, apply_window_cursor)
+                (resolve_cursor, apply_window_cursor, place_badge)
                     .chain()
                     .before(bevy::ui::UiSystems::Prepare),
             );
@@ -92,7 +99,24 @@ pub struct CursorRequest {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CursorState {
     pub kind: CursorKind,
+    /// Nothing but the viewport has a say in it: no drag, no hovered UI element.
+    pub viewport: bool,
 }
+
+/// The icon the app asks for beside the cursor (a `cadrs_icons` name), overwritten like
+/// [`CursorRequest`]. It shows only while the cursor is the viewport's: not over a button, a
+/// text field or a divider.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CursorBadge(pub Option<&'static str>);
+
+/// The badge's node; its child is the icon.
+#[derive(Component)]
+struct BadgeNode;
+
+/// The badge's icon (logical px).
+const BADGE_ICON: f32 = 14.0;
+/// From the cursor's hotspot to the badge's corner: clear of the arrow and of the crosshair.
+const BADGE_OFFSET: Vec2 = Vec2::new(14.0, 16.0);
 
 /// The cursor a hovered UI element asks for, if any.
 fn ui_cursor(
@@ -144,11 +168,97 @@ fn resolve_cursor(
         .or(request.capture)
         .or(hovered)
         .or_else(|| ui_cursor(&q_buttons, &q_inputs, &q_disabled, &q_fields))
-        .or(request.viewport)
-        .unwrap_or_default();
-    if state.kind != kind {
-        state.kind = kind;
+        .or(request.viewport);
+    let state_now = CursorState {
+        kind: kind.unwrap_or_default(),
+        viewport: kind == request.viewport,
+    };
+    if *state != state_now {
+        *state = state_now;
     }
+}
+
+/// Shows [`CursorBadge`]'s icon beside the mouse pointer, or hides it.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn place_badge(
+    badge: Res<CursorBadge>,
+    state: Res<CursorState>,
+    theme: Res<Theme>,
+    ui_scale: Res<UiScale>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut q_badge: Query<(&mut Node, &Children), With<BadgeNode>>,
+    mut q_icon: Query<(&mut Icon, &mut ImageNode)>,
+    mut commands: Commands,
+) {
+    let at = pointers
+        .iter()
+        .find(|(id, _)| id.is_mouse())
+        .and_then(|(_, at)| at.location.as_ref())
+        .map(|l| l.position / ui_scale.0);
+    let shown = badge.0.filter(|_| state.viewport).zip(at);
+    let Ok((mut node, children)) = q_badge.single_mut() else {
+        if let Some((name, at)) = shown {
+            commands.spawn(badge_node(name, at, &theme));
+        }
+        return;
+    };
+    let Some((name, at)) = shown else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
+    let (left, top) = badge_corner(at);
+    if node.display != Display::Flex || node.left != left || node.top != top {
+        node.display = Display::Flex;
+        node.left = left;
+        node.top = top;
+    }
+    if let Some(&child) = children.first()
+        && let Ok((mut icon, mut image)) = q_icon.get_mut(child)
+    {
+        if icon.name != name {
+            icon.name = name.into();
+        }
+        if image.color != theme.foreground {
+            image.color = theme.foreground;
+        }
+    }
+}
+
+/// The icon the badge shows now, if it shows (scenarios' `ExpectValue("cursor-badge line", …)`).
+pub fn badge_shown(world: &mut World) -> Option<String> {
+    let mut q = world.query_filtered::<(&Node, &Children), With<BadgeNode>>();
+    let (node, children) = q.single(world).ok()?;
+    if node.display == Display::None {
+        return None;
+    }
+    Some(world.get::<Icon>(*children.first()?)?.name.to_string())
+}
+
+fn badge_corner(at: Vec2) -> (Val, Val) {
+    let p = at + BADGE_OFFSET;
+    (Val::Px(p.x.round()), Val::Px(p.y.round()))
+}
+
+fn badge_node(name: &'static str, at: Vec2, t: &Theme) -> impl Bundle {
+    let (left, top) = badge_corner(at);
+    (
+        Name::new("cursor-badge"),
+        BadgeNode,
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            top,
+            ..default()
+        },
+        GlobalZIndex(crate::z::TOOLTIP + 1),
+        Pickable::IGNORE,
+        children![(
+            crate::icon::icon(name, BADGE_ICON, t.foreground),
+            Pickable::IGNORE
+        )],
+    )
 }
 
 fn apply_window_cursor(
@@ -161,5 +271,75 @@ fn apply_window_cursor(
         if icon != Some(&want) {
             commands.entity(e).insert(want.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::picking::pointer::Location;
+    use bevy::window::WindowRef;
+
+    /// The badge is beside the pointer while the cursor is the viewport's, with the icon asked
+    /// for, and hidden over a button or with nothing asked.
+    #[test]
+    fn badge_follows_the_pointer() {
+        let mut app = App::new();
+        let world = app.world_mut();
+        world.init_resource::<Theme>();
+        world.init_resource::<UiScale>();
+        world.init_resource::<bevy::picking::pointer::PointerMap>();
+        world.insert_resource(CursorBadge(Some("line")));
+        world.insert_resource(CursorState {
+            kind: CursorKind::Crosshair,
+            viewport: true,
+        });
+        let window = world.spawn_empty().id();
+        let target =
+            NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
+        let pointer = world.spawn(PointerId::Mouse).id();
+        let move_to = |world: &mut World, target: &NormalizedRenderTarget, at: Vec2| {
+            world.get_mut::<PointerLocation>(pointer).unwrap().location = Some(Location {
+                target: target.clone(),
+                position: at,
+            });
+            world.run_system_once(place_badge).unwrap();
+        };
+        let badge = |world: &mut World| {
+            let mut q = world.query_filtered::<(&Node, &Children), With<BadgeNode>>();
+            let (node, children) = q.single(world).unwrap();
+            let icon = world.get::<Icon>(children[0]).unwrap().name.to_string();
+            (node.display, node.left, node.top, icon)
+        };
+
+        move_to(world, &target, Vec2::new(100.0, 50.0));
+        let (display, left, top, icon) = badge(world);
+        assert_eq!(display, Display::Flex);
+        assert_eq!(
+            (left, top),
+            (
+                Val::Px(100.0 + BADGE_OFFSET.x),
+                Val::Px(50.0 + BADGE_OFFSET.y)
+            )
+        );
+        assert_eq!(icon, "line");
+
+        world.insert_resource(CursorBadge(Some("trim")));
+        move_to(world, &target, Vec2::new(300.0, 200.0));
+        let (display, left, _, icon) = badge(world);
+        assert_eq!(display, Display::Flex);
+        assert_eq!(left, Val::Px(300.0 + BADGE_OFFSET.x));
+        assert_eq!(icon, "trim");
+
+        world.resource_mut::<CursorState>().viewport = false;
+        move_to(world, &target, Vec2::new(300.0, 200.0));
+        assert_eq!(badge(world).0, Display::None, "over a button");
+
+        world.resource_mut::<CursorState>().viewport = true;
+        world.insert_resource(CursorBadge(None));
+        move_to(world, &target, Vec2::new(300.0, 200.0));
+        assert_eq!(badge(world).0, Display::None, "no tool");
     }
 }

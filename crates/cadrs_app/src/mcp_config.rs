@@ -392,6 +392,7 @@ fn build(
             name: s.name.clone(),
             kind,
             params,
+            no_variable: before.is_some_and(|i| i.no_variable),
         });
     }
     Ok(c)

@@ -209,7 +209,17 @@ impl Draft {
         else {
             return;
         };
-        set_controller(machine, by_kind, from, key, v);
+        match (key, v) {
+            ("machine-save", Value::Activate) => {
+                // (Under the name as typed, Enter or not.)
+                for (k, v) in super::typed_text(world) {
+                    set_controller(machine, by_kind, from, &k, &Value::Text(v));
+                }
+                save_machine(world, machine)
+            }
+            ("machine-remove", Value::Activate) => remove_machine(world, &machine.title()),
+            _ => set_controller(machine, by_kind, from, key, v),
+        }
     }
 
     /// A change of where the Machine draft's machine comes from: the catalogue, an assembly
@@ -334,7 +344,7 @@ impl Draft {
                     &tr("cam-import-tool-library-title"),
                     "cam-library-import",
                     dir,
-                    &["json"],
+                    &["json", "tools"],
                 );
                 world.flush();
             }
@@ -450,6 +460,10 @@ impl Draft {
 
     /// A changed field of the Toolpath draft.
     fn set_toolpath(&mut self, world: &mut World, key: &str, v: &Value, ctx_cam: &CamStudio) {
+        if let (Draft::Toolpath { loops, .. }, "loops", Value::Bool(b)) = (&mut *self, key, v) {
+            *loops = *b;
+            return;
+        }
         let Draft::Toolpath {
             op, kind, setup, ..
         } = self
@@ -557,6 +571,11 @@ impl Draft {
                 }
             },
             ("reverse", Value::Bool(b)) => p.drive.reverse = *b,
+            ("entries", Value::Remove(i)) => {
+                if *i < p.drive.entries.len() {
+                    p.drive.entries.remove(*i);
+                }
+            }
             ("side", Value::Index(i)) => p.side = Side::ALL[(*i).min(3)],
             ("comp", Value::Index(i)) => p.compensation = Compensation::ALL[(*i).min(1)],
             ("wall", Value::Number(n)) => p.wall_stock = *n,
@@ -824,7 +843,9 @@ impl Draft {
                 OpKind::WorkPlane(w) => face_z(w, ctx, pick),
                 _ => false,
             },
-            Draft::Toolpath { op, kind, .. } => {
+            Draft::Toolpath {
+                op, kind, loops, ..
+            } => {
                 use cadrs_core::cam::cadrs_cam::strategy::{AxisMode, ToolAxis};
                 let OpKind::Toolpath(tp) = &mut op.kind else {
                     return false;
@@ -864,6 +885,28 @@ impl Draft {
                         }
                         return true;
                     }
+                    // Where a cut starts: a vertex, or an edge's middle, in the operation's
+                    // frame.
+                    "entries" => {
+                        let (Some(q), Some(fr)) = (
+                            picked_point(ctx, pick).or_else(|| edge_middle(ctx, pick)),
+                            frame,
+                        ) else {
+                            return false;
+                        };
+                        let q = fr.to_local(q);
+                        let e = &mut tp.params.drive.entries;
+                        match e
+                            .iter()
+                            .position(|h| (h[0] - q[0]).hypot(h[1] - q[1]) < 1e-3)
+                        {
+                            Some(i) => {
+                                e.remove(i);
+                            }
+                            None => e.push([q[0], q[1]]),
+                        }
+                        return true;
+                    }
                     _ => {}
                 }
                 let d = &mut tp.params.drive;
@@ -874,6 +917,23 @@ impl Draft {
                     None => v.push(k),
                 };
                 match (kind, pick) {
+                    // With whole loops: the loop goes as the picked edge does.
+                    (Type::Edges, Pick::Edge(part, name)) if *loops => {
+                        let z = frame.map(|f| f.z);
+                        let all: Vec<String> = edge_loop(ctx, part, &name, z)
+                            .iter()
+                            .map(|n| geometry::edge_key(part, n))
+                            .collect();
+                        if d.edges.contains(&geometry::edge_key(part, &name)) {
+                            d.edges.retain(|k| !all.contains(k));
+                        } else {
+                            for k in all {
+                                if !d.edges.contains(&k) {
+                                    d.edges.push(k);
+                                }
+                            }
+                        }
+                    }
                     (Type::Edges, Pick::Edge(part, name)) => {
                         toggle(&mut d.edges, geometry::edge_key(part, &name))
                     }
@@ -1065,7 +1125,7 @@ impl Draft {
                 ..none
             },
             // A vertex (they are picked with the edges).
-            (_, "axis-point") => cadrs_app::parts::PickFilter {
+            (_, "axis-point" | "entries") => cadrs_app::parts::PickFilter {
                 edges: true,
                 ..none
             },
@@ -1151,6 +1211,59 @@ fn toward_positive(d: [f64; 3]) -> [f64; 3] {
     if d[k] < 0.0 { d.map(|c| -c + 0.0) } else { d }
 }
 
+/// Keeps the Machine dialog's machine among the user's own (issue #343), for other documents.
+fn save_machine(world: &mut World, machine: &Machine) {
+    let title = machine.title();
+    let refused = if machine.builder.trim().is_empty() || machine.model.trim().is_empty() {
+        Some(tr("cam-name-the-machine"))
+    } else if user_machines::is_builtin(&title) {
+        Some(tr_with("cam-machine-name-taken", &[("name", &title)]))
+    } else if user_machines::dir().is_none() {
+        Some(tr("cam-no-machine-folder"))
+    } else {
+        machine.check().err()
+    };
+    if let Some(why) = refused {
+        return toast(world, &why);
+    }
+    match user_machines::save(machine) {
+        Ok(path) => done(
+            world,
+            tr_with(
+                "cam-saved-machine",
+                &[("name", &title), ("path", &path.display().to_string())],
+            ),
+        ),
+        Err(e) => toast(
+            world,
+            &tr_with("cam-couldnt-save-machine", &[("error", &e)]),
+        ),
+    }
+}
+
+/// Takes the machine of this title out of the user's own (jobs that use it keep theirs).
+fn remove_machine(world: &mut World, title: &str) {
+    match user_machines::remove(title) {
+        Ok(_) => done(world, tr_with("cam-removed-machine", &[("name", title)])),
+        Err(e) => toast(
+            world,
+            &tr_with("cam-couldnt-save-machine", &[("error", &e)]),
+        ),
+    }
+}
+
+/// A toast saying what was done (a [`toast`] warns).
+fn done(world: &mut World, text: String) {
+    let theme = world.resource::<Theme>().clone();
+    let mut commands = world.commands();
+    cadrs_ui::show_notification(
+        &mut commands,
+        &theme,
+        cadrs_ui::Notification::info(text).name("cam-toast"),
+    );
+    world.flush();
+}
+
 pub(super) fn export_library(world: &mut World, cam: &CamStudio) {
     let Some(dir) = cadrs_app::export_dir(world) else {
         toast(world, &tr("cam-nowhere-to-export"));
@@ -1189,7 +1302,7 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
     let Some((_, cam)) = active_cam_owned(world) else {
         return;
     };
-    let text = match cadrs_fs::read_to_string(&path) {
+    let bytes = match cadrs_fs::read(&path) {
         Ok(t) => t,
         Err(e) => {
             toast(
@@ -1205,7 +1318,20 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
             return;
         }
     };
-    match ToolLibrary::from_json(&text) {
+    // A Fusion library (`.tools`, or its JSON export) is read as cadrs tools; the ones cadrs
+    // has no kind for are named.
+    let (read, skipped) = if cadrs_core::cam::cadrs_cam::fusion::is_fusion(&bytes) {
+        match cadrs_core::cam::cadrs_cam::fusion::read(&bytes) {
+            Ok(got) => (Ok(got.library), got.skipped),
+            Err(e) => (Err(e), Vec::new()),
+        }
+    } else {
+        (
+            ToolLibrary::from_json(&String::from_utf8_lossy(&bytes)),
+            Vec::new(),
+        )
+    };
+    match read {
         Ok(lib) => {
             let mut merged = cam.library.clone();
             let n = merged.merge(&lib);
@@ -1221,6 +1347,20 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
                 ))
                 .name("cam-toast"),
             );
+            if !skipped.is_empty() {
+                cadrs_ui::show_notification(
+                    &mut commands,
+                    &theme,
+                    cadrs_ui::Notification::warning(tr_with(
+                        "cam-fusion-tools-skipped",
+                        &[
+                            ("count", &skipped.len().to_string()),
+                            ("names", &skipped.join("; ")),
+                        ],
+                    ))
+                    .name("cam-toast-skipped"),
+                );
+            }
             world.flush();
             if let Some(mut d) = world.get_resource_mut::<CamDialog>() {
                 d.shown = None;

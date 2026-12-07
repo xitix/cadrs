@@ -427,6 +427,13 @@ fn scenario_gestures_toolbar() {
     run_scenario("gestures_toolbar");
 }
 
+/// Issues #545, #544: fingers roll the view, pick from a tool's menu, fold a dialog.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_touch_ui() {
+    run_scenario("gestures_touch_ui");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_plane_hover_select() {
@@ -519,6 +526,12 @@ fn scenario_dimension_rectangle_full() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_follows() {
+    run_scenario("sketch_view_follows");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_dimension_circle() {
     run_scenario("dimension_circle");
 }
@@ -557,6 +570,12 @@ fn scenario_preferences_scroll() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cursors_tooltips() {
     run_scenario_images("cursors_tooltips");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_right_click_escape() {
+    run_scenario("sketch_right_click_escape");
 }
 
 #[test]
@@ -906,6 +925,12 @@ fn scenario_sketch_pattern_part_edge() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_constrain_to_other_sketch() {
+    run_scenario("constrain_to_other_sketch");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_rotate() {
     run_scenario("sketch_pattern_rotate");
 }
@@ -1116,6 +1141,12 @@ fn scenario_course_drw_sheets() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_title_block() {
+    run_scenario("drawing_title_block");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_drw_views() {
     run_scenario("course_drw_views");
 }
@@ -1136,6 +1167,18 @@ fn scenario_course_drw_ex1_ujoint() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_drw_dimension_palette() {
     run_scenario("course_drw_dimension_palette");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_dimension_virtual_sharp() {
+    run_scenario("drawing_dimension_virtual_sharp");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_dimension_virtual_sharp() {
+    run_scenario("sketch_dimension_virtual_sharp");
 }
 
 #[test]
@@ -1200,6 +1243,12 @@ fn scenario_course_ps3_folders() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_feature_folder_ctrl_g() {
+    run_scenario("feature_folder_ctrl_g");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps11_dependencies() {
     run_scenario("course_ps11_dependencies");
 }
@@ -1208,6 +1257,12 @@ fn scenario_course_ps11_dependencies() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps13_rollback_final() {
     run_scenario("course_ps13_rollback_final");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_labels() {
+    run_scenario("toolbar_labels");
 }
 
 #[test]
@@ -1251,6 +1306,30 @@ fn scenario_model_dome() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_model_sketch_3d() {
     run_scenario("model_sketch_3d");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_surface() {
+    run_scenario("model_sketch_3d_surface");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_panel() {
+    run_scenario("model_sketch_3d_panel");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_car() {
+    run_scenario("model_sketch_3d_car");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_model_sketch_3d_sections() {
+    run_scenario("model_sketch_3d_sections");
 }
 
 #[test]
@@ -2514,6 +2593,12 @@ fn scenario_sm_p3i6_export_dialog() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sm_559_extrude_flat_circle() {
+    run_scenario("sm_559_extrude_flat_circle");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sm_p3i6_flat_cut_and_tab() {
     run_scenario("sm_p3i6_flat_cut_and_tab");
 }
@@ -2847,10 +2932,45 @@ fn scenario_cam_studio_plasma() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_cam_plasma_grbl() {
+    // Issue #539: a plasma table on GRBL: the machine's own first and last lines, no Z, the
+    // torch on and off for the hole and the outline.
+    if run_scenario("cam_plasma_grbl").is_none() {
+        return;
+    }
+    let nc = std::fs::read_to_string(
+        workspace().join("target/exports/cam_plasma_grbl/Job_1_Setup_1.gcode"),
+    )
+    .unwrap();
+    let body: Vec<&str> = nc.lines().filter(|l| !l.starts_with('(')).collect();
+    assert_eq!(body[..2], ["G90 G94 G21", "G92 X0 Y0"], "{nc}");
+    assert_eq!(body[body.len() - 2..], ["G0 X0 Y0", "M2"], "{nc}");
+    assert!(body.iter().all(|l| !l.contains('Z')), "{nc}");
+    assert_eq!(body.iter().filter(|l| **l == "M3").count(), 2, "{nc}");
+    assert_eq!(body.iter().filter(|l| **l == "M5").count(), 2, "{nc}");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cam_studio_3d() {
     // CAM Studio 3D: adaptive clearing and a parallel finish of the reflector's dish from
     // below (the scenario checks Verify finds no gouges and no collisions).
     run_scenario("cam_studio_3d");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_cam_my_machines() {
+    // Issue #343: a machine named and saved in the Machine dialog is a file in the run's
+    // machines folder, and reads back as the machine that was saved.
+    let Some(out) = run_scenario("cam_my_machines") else {
+        return;
+    };
+    let file = out.join("machines/Haas-TM-1P.machine.json");
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let m = cadrs_core::cam::cadrs_cam::Machine::from_json(&text).unwrap();
+    assert_eq!(m.title(), "Haas TM-1P");
+    assert_eq!(m.travel[0], 762.0);
 }
 
 #[test]
@@ -2891,6 +3011,24 @@ fn scenario_rib() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations() {
     run_scenario("configurations");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configurations_feature_tree() {
+    run_scenario("configurations_feature_tree");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_node_view_config_values() {
+    run_scenario("node_view_config_values");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configurations_checkbox_variable() {
+    run_scenario("configurations_checkbox_variable");
 }
 
 #[test]
@@ -2999,4 +3137,11 @@ fn scenario_drawing_assembly_section() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_p2p_compute_flags() {
     run_scenario("p2p_compute_flags");
+}
+
+/// A public document opens by its link (`https://cadrs.net/app/?o=…&d=…`).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_public_link() {
+    run_scenario("public_link");
 }

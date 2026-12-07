@@ -23,7 +23,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
-use cadrs_sketch::hit::{CURVE_TOLERANCE_PX, POINT_TOLERANCE_PX, curve_distance_px};
+use cadrs_sketch::hit::{curve_distance_px, curve_tolerance_px, point_tolerance_px};
 use cadrs_sketch::infer::{self, ToolContext};
 use cadrs_sketch::modify::{closest_on, extension, free_end_near, trim_removed_path};
 use cadrs_sketch::{CurveId, CurveKind, PlaneFrame, PointId, Sketch, SketchOp};
@@ -171,7 +171,7 @@ fn curve_at(s: &Sketch, map: &ScreenMap, pos: Vec2) -> Option<CurveId> {
     s.curves
         .keys()
         .map(|k| (k, curve_distance_px(s, k, c, &|p| map.to_screen64(p))))
-        .filter(|(_, d)| *d <= CURVE_TOLERANCE_PX)
+        .filter(|(_, d)| *d <= curve_tolerance_px())
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(k, _)| k)
 }
@@ -182,7 +182,7 @@ fn lone_point_at(s: &Sketch, map: &ScreenMap, pos: Vec2) -> Option<PointId> {
         .iter()
         .filter(|(k, _)| !s.point_in_use(*k) && !s.hollow_point(*k))
         .map(|(k, p)| (k, map.to_screen(p.pos).distance(pos)))
-        .filter(|(_, d)| *d <= POINT_TOLERANCE_PX as f32)
+        .filter(|(_, d)| *d <= point_tolerance_px() as f32)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(k, _)| k)
 }

@@ -269,6 +269,27 @@ impl ThreadFeature {
         }
     }
 
+    /// The thread as a drawing calls it out (#554): "M10x1.50", "1/4-20 UNC", a typed-in
+    /// size's "M12x1.25"; a left-hand one ends in "-LH" (ISO 965-1).
+    pub fn designation(&self) -> Option<String> {
+        let name = if self.custom {
+            format!(
+                "M{}x{:.2}",
+                crate::hole::fmt(self.diameter),
+                self.custom_pitch
+            )
+        } else if self.pitch.is_empty() {
+            return None;
+        } else {
+            crate::hole::thread_label(&self.pitch)
+        };
+        Some(if self.clockwise {
+            name
+        } else {
+            format!("{name}-LH")
+        })
+    }
+
     /// The name the feature list gives a new thread.
     pub fn base_name(external: bool) -> &'static str {
         if external {
@@ -412,6 +433,68 @@ pub fn cylinder(solid: &Solid, edge: usize) -> Option<Cylinder> {
             height,
             external: dot(n, radial) > 0.0,
             x,
+        });
+    }
+    None
+}
+
+/// A thread's cylinder as `solid` has it now, for a drawing's callout (#554).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadedFace {
+    /// The face, or the pieces the thread's own groove left of it.
+    pub faces: Vec<cadrs_kernel::FaceName>,
+    /// Along the axis.
+    pub length: f64,
+    /// A shaft's, else a hole's.
+    pub external: bool,
+}
+
+/// The cylindrical face of `solid` that the thread's picked edge bounds.
+pub fn threaded_face(solid: &Solid, edge: &EdgeRef) -> Option<ThreadedFace> {
+    let cylinder = |f: &&crate::solid::SolidFace| {
+        f.kind == Some(cadrs_kernel::SurfaceKind::Cylinder) && f.axis.is_some()
+    };
+    for name in &edge.edge.faces {
+        // The face under its own name, which a relief groove's split keeps apart from the
+        // rest of the shaft; a modelled thread's cut may have renumbered the pieces.
+        let mut pieces: Vec<(usize, &crate::solid::SolidFace)> = solid
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name == *name && cylinder(f))
+            .collect();
+        if pieces.is_empty() {
+            pieces = solid
+                .faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| {
+                    f.name.op == name.op && f.name.origin == name.origin && cylinder(f)
+                })
+                .collect();
+        }
+        let Some(&(i, first)) = pieces.first() else {
+            continue;
+        };
+        let (o, d) = first.axis?;
+        let d = unit(d);
+        let (lo, hi) = pieces
+            .iter()
+            .flat_map(|(_, f)| f.loops.iter().flatten())
+            .map(|p| dot(sub(*p, o), d))
+            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        if hi - lo < 1e-6 {
+            continue;
+        }
+        let (Some(n), Some(p)) = (solid.face_normal(i), solid.face_point(i)) else {
+            continue;
+        };
+        let q = sub(p, o);
+        let radial = sub(q, scale(d, dot(q, d)));
+        return Some(ThreadedFace {
+            faces: pieces.iter().map(|(_, f)| f.name).collect(),
+            length: hi - lo,
+            external: dot(n, radial) > 0.0,
         });
     }
     None

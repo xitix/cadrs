@@ -129,6 +129,9 @@ pub fn part_hash(parts: &[Part], state: &StudioState, part: Option<PartId>) -> O
                     format!("{:?}", crate::views::hole_info(&h.spec)).as_bytes(),
                 );
             }
+            if let crate::document::FeatureKind::Thread(x) = &f.kind {
+                bytes.extend_from_slice(format!("{x:?}").as_bytes());
+            }
             if p.features.contains(&f.id)
                 && let Some((_, a)) = state.appearances.iter().find(|(id, _)| *id == f.id)
             {
@@ -306,6 +309,8 @@ pub fn live_cut_list(
     words: &cadrs_drawing::cut_list::CutListWords,
 ) -> Option<cadrs_drawing::cut_list::CutListData> {
     let state = StudioState::of(doc.element(studio)?)?;
+    // (The rebuild cache's: the workspace has built this state already, for the studio's
+    // hash, so this is a lookup, not a rebuild.)
     let build = crate::rebuild::build(&state.features);
     let members = crate::frame::live_members(&build.frames, &build.parts);
     // An inch to a thousandth, as a drawing's dimensions; a millimetre to a tenth.

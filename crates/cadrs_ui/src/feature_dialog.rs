@@ -3,7 +3,10 @@
 //! has the feature name (bold, dark red while the feature is invalid), a green ✓ that accepts
 //! (pale green and disabled while invalid) and a red ✕ that cancels. The body holds the
 //! feature's parameters (selection fields, checkboxes, …) and an optional footer row of small
-//! icon buttons on the right.
+//! icon buttons on the right. A floating dialog's header starts with an arrow,
+//! `<name>-collapse`, that folds the dialog down to its header, out of the view's way (a
+//! phone's view is little wider than a dialog, issue #545); a dialog opens as its name's last
+//! one was left ([`CollapsedDialogs`]).
 //!
 //! The ✓ and ✕ are named `<name>-accept` and `<name>-cancel`; clicking them triggers
 //! [`FeatureDialogAccept`] or [`FeatureDialogCancel`] on the dialog. Enter and Escape are left to
@@ -26,11 +29,18 @@ pub struct FeatureDialogPlugin;
 
 impl Plugin for FeatureDialogPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_dialog_look)
+        app.init_resource::<CollapsedDialogs>()
+            .add_observer(on_dialog_look)
             .add_observer(on_plain_mark)
+            .add_observer(on_dialog_folded)
             .add_systems(
                 PostUpdate,
-                (sync_feature_dialogs, fit_feature_dialogs).before(bevy::ui::UiSystems::Prepare),
+                (
+                    sync_feature_dialogs,
+                    fold_feature_dialogs,
+                    fit_feature_dialogs,
+                )
+                    .before(bevy::ui::UiSystems::Prepare),
             );
     }
 }
@@ -65,6 +75,100 @@ struct AcceptButton(Entity);
 
 #[derive(Component, Debug, Clone, Copy)]
 struct CancelButton(Entity);
+
+/// The dialogs folded down to their header, by name: the next one of that name opens so.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct CollapsedDialogs(pub std::collections::HashSet<String>);
+
+/// On a dialog with the arrow that folds it: whether only its header shows.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FeatureDialogFolded(pub bool);
+
+/// The arrow that folds a dialog (the dialog's entity).
+#[derive(Component, Debug, Clone, Copy)]
+struct FoldButton(Entity);
+
+/// A part of a dialog that a folded one doesn't show: its body, its footer.
+#[derive(Component, Debug, Clone, Copy)]
+struct FoldedAway(Entity);
+
+/// A new dialog is folded if the last of its name was.
+fn on_dialog_folded(
+    ev: On<Add<FeatureDialogFolded>>,
+    names: Query<&Name>,
+    collapsed: Res<CollapsedDialogs>,
+    mut q: Query<&mut FeatureDialogFolded>,
+) {
+    let folded = names
+        .get(ev.entity)
+        .is_ok_and(|n| collapsed.0.contains(n.as_str()));
+    if let Ok(mut f) = q.get_mut(ev.entity)
+        && f.0 != folded
+    {
+        f.0 = folded;
+    }
+}
+
+fn on_fold(
+    a: On<Activate>,
+    buttons: Query<&FoldButton>,
+    names: Query<&Name>,
+    mut q: Query<&mut FeatureDialogFolded>,
+    mut collapsed: ResMut<CollapsedDialogs>,
+) {
+    let Ok(button) = buttons.get(a.entity) else {
+        return;
+    };
+    let Ok(mut folded) = q.get_mut(button.0) else {
+        return;
+    };
+    folded.0 = !folded.0;
+    if let Ok(name) = names.get(button.0) {
+        if folded.0 {
+            collapsed.0.insert(name.to_string());
+        } else {
+            collapsed.0.remove(name.as_str());
+        }
+    }
+}
+
+/// A folded dialog shows its header alone, and its arrow points at where the rest went.
+fn fold_feature_dialogs(
+    q: Query<(Entity, &FeatureDialogFolded), Changed<FeatureDialogFolded>>,
+    mut parts: Query<(&FoldedAway, &mut Node)>,
+    buttons: Query<(&FoldButton, &Children)>,
+    mut icons: Query<&mut crate::icon::Icon>,
+) {
+    for (dialog, folded) in &q {
+        let display = if folded.0 {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        for (part, mut node) in &mut parts {
+            if part.0 == dialog && node.display != display {
+                node.display = display;
+            }
+        }
+        let arrow = if folded.0 {
+            "chevron-right"
+        } else {
+            "chevron-down"
+        };
+        for (button, children) in &buttons {
+            if button.0 != dialog {
+                continue;
+            }
+            for child in children.iter() {
+                if let Ok(mut icon) = icons.get_mut(child)
+                    && icon.name != arrow
+                {
+                    icon.name = arrow.into();
+                }
+            }
+        }
+    }
+}
 
 type SpawnFn = Box<dyn FnOnce(&mut ChildSpawner) + Send + Sync>;
 
@@ -288,8 +392,12 @@ impl FeatureDialog {
         let cancel_name = format!("{name}-cancel");
         let title_name = format!("{name}-title");
         let scrollbar_name = format!("{name}-scrollbar");
+        let fold_name = format!("{name}-collapse");
+        // (A node graph's node is as tall as what it holds: nothing to fold out of the way.)
+        let folds = !embedded && !no_buttons;
         (
             Name::new(name.into_owned()),
+            FeatureDialogFolded(false),
             FeatureDialogState {
                 title: title.clone(),
                 valid,
@@ -330,7 +438,12 @@ impl FeatureDialog {
                     Node {
                         height: Val::Px(30.0),
                         flex_shrink: 0.0,
-                        padding: UiRect::new(Val::Px(8.0), Val::Px(2.0), Val::ZERO, Val::ZERO),
+                        padding: UiRect::new(
+                            Val::Px(if folds { 2.0 } else { 8.0 }),
+                            Val::Px(2.0),
+                            Val::ZERO,
+                            Val::ZERO,
+                        ),
                         align_items: AlignItems::Center,
                         border: UiRect::bottom(Val::Px(1.0)),
                         ..default()
@@ -344,6 +457,27 @@ impl FeatureDialog {
                     } else {
                         t.feature_error
                     };
+                    if folds {
+                        h.spawn((
+                            FoldButton(dialog),
+                            Button::new(fold_name)
+                                .icon("chevron-down")
+                                .icon_size(14.0)
+                                .ghost()
+                                .tooltip(crate::i18n::tr("ui-feature-dialog-collapse"))
+                                .build(&t),
+                            observe(on_fold),
+                        ))
+                        .insert(Node {
+                            width: Val::Px(20.0),
+                            height: Val::Px(26.0),
+                            margin: UiRect::right(Val::Px(2.0)),
+                            flex_shrink: 0.0,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        });
+                    }
                     if let Some(icon) = icon {
                         h.spawn(crate::icon::icon_in(
                             icon,
@@ -453,13 +587,16 @@ impl FeatureDialog {
                 // Body.
                 if fit_height {
                     // Its own scrolling parts take up what doesn't fit.
-                    p.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        flex_shrink: 1.0,
-                        min_height: Val::Px(0.0),
-                        padding: body_padding,
-                        ..default()
-                    })
+                    p.spawn((
+                        FoldedAway(dialog),
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_shrink: 1.0,
+                            min_height: Val::Px(0.0),
+                            padding: body_padding,
+                            ..default()
+                        },
+                    ))
                     .with_children(|b| {
                         if let Some(f) = body {
                             f(b);
@@ -468,12 +605,15 @@ impl FeatureDialog {
                 } else {
                     // #342: a body taller than the view scrolls, by the wheel or the scrollbar
                     // over its frame's right edge ([`fit_feature_dialogs`] caps the dialog).
-                    p.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        flex_shrink: 1.0,
-                        min_height: Val::Px(0.0),
-                        ..default()
-                    })
+                    p.spawn((
+                        FoldedAway(dialog),
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_shrink: 1.0,
+                            min_height: Val::Px(0.0),
+                            ..default()
+                        },
+                    ))
                     .with_children(|frame| {
                         let scroll = frame
                             .spawn((
@@ -511,15 +651,18 @@ impl FeatureDialog {
                     });
                 }
                 // Footer.
-                p.spawn(Node {
-                    height: Val::Px(26.0),
-                    flex_shrink: 0.0,
-                    padding: UiRect::horizontal(Val::Px(4.0)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::FlexEnd,
-                    column_gap: Val::Px(6.0),
-                    ..default()
-                })
+                p.spawn((
+                    FoldedAway(dialog),
+                    Node {
+                        height: Val::Px(26.0),
+                        flex_shrink: 0.0,
+                        padding: UiRect::horizontal(Val::Px(4.0)),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::FlexEnd,
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    },
+                ))
                 .with_children(|f| {
                     if let Some(footer) = footer {
                         footer(f);

@@ -90,6 +90,7 @@ fn toolpath(s: &Studio, pattern: Pattern, tool: &Tool, machine: MachineKind) -> 
         }),
         is_new: true,
         kind: pattern.type_of(),
+        loops: false,
     }
 }
 
@@ -683,6 +684,7 @@ fn swarf_and_any_angle_drilling() {
         op: op.clone(),
         is_new: true,
         kind: Type::Holes,
+        loops: false,
     };
     let f = fields(&flat, &moved, 0);
     assert!(has_key(&f, "any-axis") && !errors(&f).is_empty());
@@ -799,6 +801,7 @@ fn the_axis_select_covers_fixed_and_leaning_axes() {
         op: op.clone(),
         is_new: true,
         kind: Type::Bodies,
+        loops: false,
     };
     let f = fields(&flat, &moved, 2);
     assert_eq!(select(&f, "axis"), (options.clone(), 4));
@@ -1209,4 +1212,232 @@ fn a_form_tools_profile_is_edited_by_points() {
     let before = tool_of(&d).clone();
     set(&mut d, "form-r-9", Value::Number(3.0));
     assert_eq!(*tool_of(&d), before);
+}
+
+/// Issue #343: a machine named and saved in the dialog is in the list from then on, chosen as
+/// a built-in one is, until it is removed. (The one test here that names the machines'
+/// folder: it is the process's.)
+#[test]
+fn a_machine_saved_to_my_machines_is_listed() {
+    let dir = std::env::temp_dir().join(format!("cadrs-cam-machines-{}", std::process::id()));
+    let _ = cadrs_fs::remove_dir_all(&dir);
+    user_machines::set_dir(Some(dir.clone()));
+    let s = studio(mill(false), Tool::new(ToolKind::EndMill, 6.0));
+    let mut d = Draft::Machine {
+        job: s.cam.jobs[0].id,
+        machine: Box::new(mill(false)),
+        from: None,
+        by_kind: true,
+        from_assembly: false,
+        source: None,
+        other: Box::default(),
+    };
+    let listed = |d: &Draft| {
+        fields(&s, d, 0)
+            .into_iter()
+            .find_map(|f| match f {
+                Field::Select { key, options, .. } if key == "machine" => Some(options),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let builtin = listed(&d);
+    let mut world = World::new();
+    world.insert_resource(Theme::default());
+
+    // A built-in machine's name can't be saved over.
+    d.set(&mut world, "machine-save", &Value::Activate, &s.cam);
+    assert!(!cadrs_fs::exists(&dir));
+
+    d.set(&mut world, "builder", &Value::Text("Haas".into()), &s.cam);
+    d.set(&mut world, "model", &Value::Text("TM-1P".into()), &s.cam);
+    d.set(&mut world, "travel-0", &Value::Number(762.0), &s.cam);
+    // Not in the list yet: shown as itself, with nothing to remove.
+    assert_eq!(listed(&d)[0], "Haas TM-1P");
+    assert_eq!(listed(&d).len(), builtin.len() + 1);
+    assert!(!has_key(&fields(&s, &d, 0), "machine-remove"));
+
+    d.set(&mut world, "machine-save", &Value::Activate, &s.cam);
+    assert!(cadrs_fs::is_file(dir.join("Haas-TM-1P.machine.json")));
+    assert!(has_key(&fields(&s, &d, 0), "machine-remove"));
+    let at = listed(&d)
+        .iter()
+        .position(|o| o == "Milling machine: TM-1P")
+        .unwrap();
+    assert_eq!(listed(&d).len(), builtin.len() + 1);
+
+    // Another machine, then this one again from the list.
+    let other = (0..builtin.len() + 1).find(|i| *i != at).unwrap();
+    d.set(&mut world, "machine", &Value::Index(other), &s.cam);
+    let travel = |d: &Draft| match d {
+        Draft::Machine { machine, .. } => (machine.title(), machine.travel[0]),
+        _ => unreachable!(),
+    };
+    assert_ne!(travel(&d).0, "Haas TM-1P");
+    d.set(&mut world, "machine", &Value::Index(at), &s.cam);
+    assert_eq!(travel(&d), ("Haas TM-1P".to_string(), 762.0));
+
+    d.set(&mut world, "machine-remove", &Value::Activate, &s.cam);
+    assert!(!cadrs_fs::exists(dir.join("Haas-TM-1P.machine.json")));
+    assert!(!has_key(&fields(&s, &d, 0), "machine-remove"));
+    // (The draft keeps its machine: only the list lost it.)
+    assert_eq!(listed(&d)[0], "Haas TM-1P");
+    user_machines::set_dir(None);
+    let _ = cadrs_fs::remove_dir_all(&dir);
+}
+
+/// Issue #539: what a machine does and what runs it are chosen apart, and a machine's
+/// programs start and end with its own lines.
+#[test]
+fn a_plasma_table_on_any_controller_with_its_own_lines() {
+    use cadrs_core::cam::cadrs_cam::Dialect;
+    use cadrs_core::cam::cadrs_cam::post::PostSettings;
+    let torch = Tool::new(ToolKind::Plasma, 1.5);
+    let table = catalog()
+        .into_iter()
+        .find(|m| m.kind == MachineKind::Plasma && m.dialect == Dialect::LinuxCnc)
+        .unwrap();
+    let s = studio(table.clone(), torch);
+    let mut d = Draft::Machine {
+        job: s.cam.jobs[0].id,
+        machine: Box::new(table),
+        from: None,
+        by_kind: true,
+        from_assembly: false,
+        source: None,
+        other: Box::default(),
+    };
+    let machine = |d: &Draft| match d {
+        Draft::Machine { machine, .. } => (**machine).clone(),
+        _ => unreachable!(),
+    };
+    let f = fields(&s, &d, 0);
+    assert!(has_key(&f, "kind") && has_key(&f, "dialect") && has_key(&f, "fixed-z"));
+    assert!(!has_key(&f, "start-0"));
+    let mut world = World::new();
+    let grbl = Dialect::ALL
+        .iter()
+        .position(|x| *x == Dialect::Grbl)
+        .unwrap();
+    d.set(&mut world, "dialect", &Value::Index(grbl), &s.cam);
+    let m = machine(&d);
+    assert_eq!((m.kind, m.dialect), (MachineKind::Plasma, Dialect::Grbl));
+    assert_eq!(m.post, PostSettings::for_dialect(Dialect::Grbl, m.kind));
+    // Its own start: the controller's line to change, a line added, the first taken out.
+    d.set(&mut world, "own-start", &Value::Bool(true), &s.cam);
+    assert_eq!(machine(&d).post.preamble, Some(vec!["G90 G94 G21".into()]));
+    let f = fields(&s, &d, 0);
+    assert!(has_key(&f, "start-0") && has_key(&f, "start-1") && !has_key(&f, "end-0"));
+    d.set(
+        &mut world,
+        "start-1",
+        &Value::Text(" G92 X0 Y0 ".into()),
+        &s.cam,
+    );
+    d.set(
+        &mut world,
+        "start-0",
+        &Value::Text("G21 G90".into()),
+        &s.cam,
+    );
+    d.set(&mut world, "start-2", &Value::Text("".into()), &s.cam);
+    assert_eq!(
+        machine(&d).post.preamble,
+        Some(vec!["G21 G90".into(), "G92 X0 Y0".into()])
+    );
+    d.set(&mut world, "start-0", &Value::Text("".into()), &s.cam);
+    assert_eq!(machine(&d).post.preamble, Some(vec!["G92 X0 Y0".into()]));
+    d.set(&mut world, "own-end", &Value::Bool(true), &s.cam);
+    assert_eq!(machine(&d).post.postamble, Some(vec!["M2".into()]));
+    d.set(&mut world, "fixed-z", &Value::Bool(true), &s.cam);
+    assert!(!machine(&d).post.output_z);
+    // Another kind keeps the person's own lines; a mill's settings come with the mill.
+    d.set(&mut world, "kind", &Value::Index(0), &s.cam);
+    let m = machine(&d);
+    assert_eq!((m.kind, m.dialect), (MachineKind::Mill, Dialect::Grbl));
+    assert_eq!(m.post.preamble, Some(vec!["G92 X0 Y0".into()]));
+    assert!(m.max_spindle > 1.0 && !has_key(&fields(&s, &d, 0), "fixed-z"));
+    d.set(&mut world, "own-start", &Value::Bool(false), &s.cam);
+    assert_eq!(machine(&d).post.preamble, None);
+}
+
+/// Issue #539: a cut's edges are picked one by one or a loop at a time, and its entry points
+/// at vertices or the middle of edges.
+#[test]
+fn a_cut_picks_loops_and_entry_points() {
+    let parts = plate();
+    let part = &parts[0];
+    let top = part
+        .solid
+        .edges
+        .iter()
+        .map(|e| e.points[0][2])
+        .fold(f64::MIN, f64::max);
+    // A straight edge of the top face's outline.
+    let edge = part
+        .solid
+        .edges
+        .iter()
+        .find(|e| e.circle.is_none() && e.points.iter().all(|p| (p[2] - top).abs() < 1e-9))
+        .expect("an edge of the top outline");
+    let corner = part
+        .solid
+        .vertices
+        .iter()
+        .find(|v| (v.point[2] - top).abs() < 1e-9)
+        .unwrap();
+    let torch = Tool::new(ToolKind::Plasma, 1.5);
+    let table = catalog()
+        .into_iter()
+        .find(|m| m.kind == MachineKind::Plasma)
+        .unwrap();
+    let s = studio(table, torch.clone());
+    let ctx = Ctx {
+        doc: &s.doc,
+        cam: &s.cam,
+        parts: &parts,
+        versions: &[],
+    };
+    let frame = Some(Frame::WORLD);
+    let pick = Pick::Edge(part.id, edge.name);
+    let mut d = toolpath(&s, Pattern::Cut, &torch, MachineKind::Plasma);
+    let f = fields(&s, &d, 0);
+    assert!(has_key(&f, "loops") && has_key(&f, "entries"));
+    // One edge at a time.
+    assert!(d.pick(&ctx, "drive", pick, frame));
+    assert_eq!(params(&d).drive.edges.len(), 1);
+    assert!(d.pick(&ctx, "drive", pick, frame));
+    assert!(params(&d).drive.edges.is_empty());
+    // A loop at a time: the plate's outline, not the hole's edge nor the walls'.
+    let mut world = World::new();
+    d.set(&mut world, "loops", &Value::Bool(true), &s.cam);
+    assert!(d.pick(&ctx, "drive", pick, frame));
+    let picked = params(&d).drive.edges.clone();
+    assert_eq!(picked.len(), 4, "{picked:?}");
+    for e in &part.solid.edges {
+        let on_outline = e.circle.is_none() && e.points.iter().all(|p| (p[2] - top).abs() < 1e-9);
+        assert_eq!(
+            picked.contains(&geometry::edge_key(part.id, &e.name)),
+            on_outline,
+            "{:?}",
+            e.points
+        );
+    }
+    assert!(d.pick(&ctx, "drive", pick, frame));
+    assert!(params(&d).drive.edges.is_empty());
+    // Entry points: a vertex, an edge's middle; picked again, taken out.
+    assert!(!d.pick(&ctx, "entries", Pick::Part(part.id), frame));
+    assert!(d.pick(&ctx, "entries", Pick::Vertex(part.id, corner.name), frame));
+    assert!(d.pick(&ctx, "entries", pick, frame));
+    let (a, b) = (edge.points[0], edge.points[edge.points.len() - 1]);
+    assert_eq!(
+        params(&d).drive.entries,
+        vec![
+            [corner.point[0], corner.point[1]],
+            [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+        ]
+    );
+    assert!(d.pick(&ctx, "entries", pick, frame));
+    d.set(&mut world, "entries", &Value::Remove(0), &s.cam);
+    assert!(params(&d).drive.entries.is_empty());
 }

@@ -10014,6 +10014,9 @@
                                     angle_decimals: 3,
                                     winding: Rollover,
                                 ),
+                                preamble: None,
+                                postamble: None,
+                                output_z: true,
                             ),
                             chain: None,
                         ),
@@ -11104,6 +11107,9 @@
                                     angle_decimals: 3,
                                     winding: Rollover,
                                 ),
+                                preamble: None,
+                                postamble: None,
+                                output_z: true,
                             ),
                             chain: None,
                         ),
@@ -11652,6 +11658,9 @@
                                     angle_decimals: 3,
                                     winding: Rollover,
                                 ),
+                                preamble: None,
+                                postamble: None,
+                                output_z: true,
                             ),
                             chain: None,
                         ),
@@ -16012,6 +16021,9 @@
                                         angle_decimals: 3,
                                         winding: Rollover,
                                     ),
+                                    preamble: None,
+                                    postamble: None,
+                                    output_z: true,
                                 ),
                                 chain: Some((
                                     tool: [
@@ -16077,7 +16089,7 @@
                                 source_name: "3-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 14533179862739506717,
+                                key: 10870233524221412796,
                             )),
                             setups: [
                                 (
@@ -16160,6 +16172,7 @@
                                                         ],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -16336,6 +16349,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -22041,6 +22055,9 @@
                                         angle_decimals: 3,
                                         winding: Rollover,
                                     ),
+                                    preamble: None,
+                                    postamble: None,
+                                    output_z: true,
                                 ),
                                 chain: Some((
                                     tool: [
@@ -22118,7 +22135,7 @@
                                 source_name: "4-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 3714380957801665910,
+                                key: 17551852489983390664,
                             )),
                             setups: [
                                 (
@@ -22201,6 +22218,7 @@
                                                         ],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -22331,6 +22349,7 @@
                                                         ],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -22507,6 +22526,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -22694,6 +22714,9 @@
                                         angle_decimals: 3,
                                         winding: Rollover,
                                     ),
+                                    preamble: None,
+                                    postamble: None,
+                                    output_z: true,
                                 ),
                                 chain: Some((
                                     tool: [
@@ -22771,7 +22794,7 @@
                                 source_name: "4-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 3714380957801665910,
+                                key: 17551852489983390664,
                             )),
                             setups: [
                                 (
@@ -22852,6 +22875,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -23028,6 +23052,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -28227,6 +28252,9 @@
                                         angle_decimals: 3,
                                         winding: Rollover,
                                     ),
+                                    preamble: None,
+                                    postamble: None,
+                                    output_z: true,
                                 ),
                                 chain: Some((
                                     tool: [
@@ -28316,7 +28344,7 @@
                                 source_name: "5-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 2554207122585558851,
+                                key: 18166854861786158684,
                             )),
                             setups: [
                                 (
@@ -28397,6 +28425,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -28575,6 +28604,7 @@
                                                         ],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -28751,6 +28781,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,
@@ -28893,6 +28924,7 @@
                                                         faces: [],
                                                         holes: [],
                                                         reverse: false,
+                                                        entries: [],
                                                     ),
                                                     use_job_bodies: true,
                                                     side: Auto,

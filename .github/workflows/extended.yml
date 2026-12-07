@@ -1,0 +1,100 @@
+name: CI (extended)
+
+# The slower checks, on pushes to main and kernel-* branches, in the merge queue and by hand; not
+# on pull requests, whose checks are ci.yml's.
+
+on:
+  push:
+    branches: [main, 'kernel-*']
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-extended-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep the cached target folder small: no incremental state, less debug info.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # .cargo/config.toml's Linux flags without -Zthreads=8: an 8-thread front end per rustc, on a
+  # 4-core runner building 4 crates at once, takes more memory than it has (the build was
+  # killed, exit 143). The target's variable replaces the config's flags for Linux only.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
+
+jobs:
+  # the user documentation (docs/, https://cadrs.net/docs/) builds. Its
+  # reference pages made from the code are checked by cadrs_app's docs_reference tests.
+  docs:
+    name: Docs
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+
+      - name: mdbook build docs
+        run: mdbook build docs
+
+      # The front page (site/): every language's page is made, with all its strings and images.
+      - name: python3 site/build.py "$RUNNER_TEMP/site"
+        run: python3 site/build.py "$RUNNER_TEMP/site"
+
+  # The browser build (tools/web) compiles: code that also runs in a page reads files through
+  # cadrs_fs, tells the time with web_time and starts no threads (CLAUDE.md), which a native build
+  # can't check.
+  web:
+    name: Check (browser)
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # Each runner keeps its own build folder from run to run, outside the checkout (which
+      # actions/checkout cleans), so cargo rebuilds only what a change touched.
+      - name: Build folder
+        run: echo "CARGO_TARGET_DIR=$HOME/ci-target/$RUNNER_NAME" >> "$GITHUB_ENV"
+
+      # The runners share one ~/.rustup: one installs a new toolchain while the other waits.
+      - name: Rust toolchain
+        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
+
+      # With tools/web/build.sh's features: the WebGPU build, then the WebGL2 one.
+      - name: cargo check --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F gpu,webgpu
+        run: cargo check --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F gpu,webgpu
+
+      - name: cargo check --locked --target wasm32-unknown-unknown -p cadrs --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p cadrs --no-default-features
+
+      - name: cargo check --locked --target wasm32-unknown-unknown -p cadrs_mobile
+        run: cargo check --locked --target wasm32-unknown-unknown -p cadrs_mobile
+
+  macos:
+    name: Build (macOS)
+    runs-on: macos-26
+    # A cold build every time (the repository's cache space goes to the Linux jobs' caches),
+    # which with cadmpeg comes close to two hours.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: brew install cmake
+        run: brew install cmake
+
+      - name: Rust toolchain
+        run: rustup toolchain install && rustc -V
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Build only: the tests run on Linux, and building them again here took the job past its
+      # two hours on a cold cache.
+      - name: cargo build --workspace
+        run: cargo build --workspace

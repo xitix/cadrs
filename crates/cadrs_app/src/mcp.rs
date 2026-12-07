@@ -86,7 +86,16 @@ const SETTLE_LIMIT: u32 = 600;
 
 /// Starts or stops the server when the preference changes.
 fn sync_server(world: &mut World) {
-    let mcp = world.resource::<LocalPreferences>().0.mcp;
+    let mut mcp = world.resource::<LocalPreferences>().0.mcp;
+    // `CADRS_MCP_PORT=<port>`: this run on that port, whatever the preference (a second
+    // window beside one that has it, or an agent's client on another), not saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(port) = std::env::var("CADRS_MCP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
+        mcp.port = port;
+    }
     if world.resource::<McpServer>().applied == Some(mcp) {
         return;
     }
@@ -386,6 +395,7 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::AddMate(p) => add_mate(world, p),
         Call::SetMateValues(p) => set_mate_values(world, p),
         Call::MoveInstance(p) => crate::mcp_assembly::move_instance(world, p),
+        Call::DragPart(p) => crate::mcp_assembly::drag_part(world, p),
         Call::DeleteInstances(p) => crate::mcp_assembly::delete_instances(world, p),
         Call::SetInstances(p) => crate::mcp_assembly::set_instances(world, p),
         Call::DeleteMates(p) => crate::mcp_assembly::delete_mates(world, p),
@@ -2109,6 +2119,9 @@ pub(crate) const FEATURE_TYPES: &[FeatureType] = {
         ty("CompositePart", &["Composite"], || {
             FeatureKind::Composite(transform::CompositeFeature::default())
         }),
+        ty("PublishGeometry", &["Publish"], || {
+            FeatureKind::Publish(cadrs_core::publish::PublishFeature::default())
+        }),
         ty("Plane", &[], || {
             FeatureKind::Plane(plane::PlaneFeature::default())
         }),
@@ -3128,10 +3141,40 @@ fn set_part(world: &mut World, p: &tools::SetPart) -> Result<Value, String> {
         if let Some(rgb) = p.color {
             let appearance = cadrs_core::Appearance::rgb(rgb[0], rgb[1], rgb[2])
                 .with_alpha(p.alpha.unwrap_or(255));
-            d.execute(&cadrs_core::commands::SetPartAppearance {
+            if let Some(faces) = &p.faces {
+                let faces = faces
+                    .iter()
+                    .map(|f| {
+                        serde_json::from_value::<cadrs_core::FaceRef>(f.clone())
+                            .map_err(|e| format!("a face is not a list_faces ref: {e}"))
+                            .and_then(|f| {
+                                (f.part == part)
+                                    .then_some(f.face)
+                                    .ok_or_else(|| format!("a face is not of {:?}", p.part))
+                            })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                d.execute(&cadrs_core::commands::SetFaceAppearance {
+                    element,
+                    part,
+                    faces,
+                    appearance: Some(appearance),
+                })
+                .map_err(|e| e.to_string())?;
+            } else {
+                d.execute(&cadrs_core::commands::SetPartAppearance {
+                    element,
+                    parts: vec![part],
+                    appearance: Some(appearance),
+                })
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(hidden) = p.hidden {
+            d.execute(&cadrs_core::commands::SetPartsHidden {
                 element,
                 parts: vec![part],
-                appearance: Some(appearance),
+                hidden,
             })
             .map_err(|e| e.to_string())?;
         }
@@ -4954,6 +4997,7 @@ mod tests {
         for t in [
             "MateConnector",
             "CompositePart",
+            "PublishGeometry",
             "SheetMetalModel",
             "Bend",
             "Derived",

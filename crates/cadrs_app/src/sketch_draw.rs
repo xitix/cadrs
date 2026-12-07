@@ -584,6 +584,7 @@ fn dot<C: GizmoConfigGroup>(
 ) {
     let n = frame.normal();
     let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32));
+    let px = px * crate::sketch_glyphs::mark_scale();
     g.circle(Isometry3d::new(world(frame, p), rot), px / px_per_mm, color)
         .resolution(10);
 }
@@ -598,6 +599,7 @@ fn square_dot<C: GizmoConfigGroup>(
     px_per_mm: f32,
     color: Color,
 ) {
+    let px = px * crate::sketch_glyphs::mark_scale();
     let half = ((px + 1.5) / px_per_mm) as f64;
     let row = (px / px_per_mm) as f64;
     for y in [-row, 0.0, row] {
@@ -658,6 +660,18 @@ struct SketchLabel(usize);
 /// The ƒx before a [`SketchLabel`] of a dimension driven by variables.
 #[derive(Component)]
 struct SketchLabelIcon;
+
+/// A [`SketchLabel`]'s text: a child of its own, as the layout measures text only on a node
+/// without children (on the label itself, beside the ƒx, it measured nothing: the label was
+/// placed as an empty box and its value hung off that box's corner, below and right of the
+/// dimension line).
+#[derive(Component)]
+struct SketchLabelText;
+
+/// The space round a dimension value inside its knockout background (px).
+const LABEL_PAD: f32 = 2.0;
+/// The space between the ƒx and the value (px).
+const ICON_GAP: f32 = 3.0;
 
 /// Everything drawn for the sketches of the active Part Studio.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -863,7 +877,6 @@ fn draw_sketches(
                     &sk.geometry,
                     k,
                     &d,
-                    false,
                     &units.0,
                     false,
                 );
@@ -1022,7 +1035,15 @@ fn draw_sketches(
                 .0
                 .into_iter()
                 .map(|e| (e, false))
-                .chain(dim_tool.picks.iter().map(|e| (*e, true)));
+                .chain(dim_tool.picks.iter().map(|e| (*e, true)))
+                // A constraint tool's picks outside the sketch (#509).
+                .chain(
+                    selection
+                        .0
+                        .iter()
+                        .filter(|_| matches!(tool.tool, crate::sketch::SketchTool::Constrain(_)))
+                        .map(|e| (*e, true)),
+                );
             for (e, picked) in dim_entities {
                 let (band, core) = if picked {
                     (picked_band(), picked_core())
@@ -1393,7 +1414,6 @@ fn draw_sketches(
                     sketch,
                     k,
                     &d,
-                    false,
                     &units.0,
                     settings.show_expressions,
                 );
@@ -1406,7 +1426,7 @@ fn draw_sketches(
                     .as_ref()
                     .and_then(|s| external.get(s.feature))
                     .map_or(sketch, |(_, e)| &e.sketch);
-                let text = crate::sketch_dimension::dimension_text(&d, true, &units.0);
+                let text = crate::sketch_dimension::dimension_text(&d, &units.0);
                 let d = clear_of_arrows(sketch, &map, d, &text);
                 dimension_obstacles(sketch, &map, &d, &text)
             }))
@@ -1562,7 +1582,8 @@ fn draw_sketches(
         // picking).
         {
             let ppm = map.px_per_mm() as f64;
-            let h = crate::sketch_glyphs::GLYPH_HALF as f64 / ppm;
+            let h = (crate::sketch_glyphs::GLYPH_HALF * crate::sketch_glyphs::mark_scale()) as f64
+                / ppm;
             for g in &glyphs {
                 let Some(at) = map.to_sketch(g.center) else {
                     continue;
@@ -1626,7 +1647,6 @@ fn draw_sketches(
                 sketch,
                 k,
                 &d,
-                false,
                 &units.0,
                 settings.show_expressions,
             );
@@ -1688,7 +1708,7 @@ fn draw_sketches(
             .and_then(|s| external.get(s.feature))
             .map_or(sketch, |(_, e)| &e.sketch);
         if let Some(d) = dim_tool.preview {
-            let text = crate::sketch_dimension::dimension_text(&d, true, &units.0);
+            let text = crate::sketch_dimension::dimension_text(&d, &units.0);
             // The value sits on the cursor, clear of the arrowheads (`screens/16a`).
             let d = clear_of_arrows(dim_sketch, &map, d, &text);
             let style = if cadrs_sketch::dimension::over_defines(dim_sketch, &d) {
@@ -1782,7 +1802,7 @@ fn draw_sketches(
             let away =
                 (map.to_screen(at) - map.to_screen(sketch.pos(live.corner))).normalize_or_zero();
             out.push(live_label(
-                format!("{prefix}{}", units.0.live(live.size)),
+                format!("{prefix}{}", units.0.live_text(live.size)),
                 map.to_screen(at),
                 Some((-away, 12.0)),
             ));
@@ -1798,7 +1818,7 @@ fn draw_sketches(
                 let hi = pts.iter().fold(pts[0], |a, b| a.max(*b));
                 let at = map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0));
                 out.push(live_label(
-                    units.0.live(v),
+                    units.0.live_text(v),
                     at,
                     Some((-map.x.normalize(), 13.0)),
                 ));
@@ -2163,7 +2183,11 @@ fn draw_rubber(
         let rot =
             Quat::from_rotation_arc(Vec3::Z, Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32));
         rings
-            .circle(Isometry3d::new(world(&frame, p), rot), 2.5 / ppm, color)
+            .circle(
+                Isometry3d::new(world(&frame, p), rot),
+                2.5 * crate::sketch_glyphs::mark_scale() / ppm,
+                color,
+            )
             .resolution(16);
     };
     let arc_preview =
@@ -2198,7 +2222,7 @@ fn draw_rubber(
             };
             labels.push(LabelSpec {
                 avoid_axes: false,
-                ..live_label(format!("R{}", u.live(arc.radius)), at, Some(push))
+                ..live_label(format!("R{}", u.live_text(arc.radius)), at, Some(push))
             });
         };
     // The center of a tangent arc being drawn: a 5 px dot.
@@ -2219,7 +2243,7 @@ fn draw_rubber(
             let hi = c[0].max(c[2]);
             let left = -map.x.normalize_or_zero();
             labels.push(live_label(
-                u.live(hi.y - lo.y),
+                u.live_text(hi.y - lo.y),
                 map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0)),
                 Some((left, 13.0)),
             ));
@@ -2250,6 +2274,8 @@ fn draw_rubber(
                 return;
             }
             if start.distance(cursor) < 1e-9 {
+                // (A finger's tap leaves the pointer on the point it placed: #545.)
+                dot_at(start);
                 return;
             }
             stroke(
@@ -2285,12 +2311,12 @@ fn draw_rubber(
             let down = -map.y.normalize_or_zero();
             let left = -map.x.normalize_or_zero();
             labels.push(live_label(
-                u.live(w),
+                u.live_text(w),
                 map.to_screen(SVec2::new((lo.x + hi.x) / 2.0, lo.y)),
                 Some((down, 12.0)),
             ));
             labels.push(live_label(
-                u.live(h),
+                u.live_text(h),
                 map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0)),
                 Some((left, 13.0)),
             ));
@@ -2298,6 +2324,7 @@ fn draw_rubber(
         DrawState::Circle { center } => {
             let r = center.distance(cursor);
             if r < 1e-9 {
+                dot_at(center);
                 return;
             }
             let pts = ArcGeom {
@@ -2320,7 +2347,7 @@ fn draw_rubber(
             }
             // Halfway along the radius, inside the circle, turned to read along it, and set 8 px
             // off the radius line (on its upper side) so it clears the line and the center dot.
-            let text = format!("Ø{}", u.live(2.0 * r));
+            let text = format!("Ø{}", u.live_text(2.0 * r));
             let n = Vec2::new(d.y, -d.x);
             let n = if n.y > 0.0 { -n } else { n };
             // Halfway along by default; if the label would cover other geometry (or an axis),
@@ -2357,6 +2384,7 @@ fn draw_rubber(
         }
         DrawState::Arc { start, end: None } => {
             if start.distance(cursor) < 1e-9 {
+                dot_at(start);
                 return;
             }
             // Between the first two clicks the preview is the chord, with its length.
@@ -2371,6 +2399,7 @@ fn draw_rubber(
             ..
         } => {
             if center.distance(cursor) < 1e-9 {
+                dot_at(center);
                 return;
             }
             // The radius line, dashed, with the radius.
@@ -2419,6 +2448,7 @@ fn draw_rubber(
         DrawState::MidLine { mid } => {
             let (a, b) = cadrs_sketch::entity::midpoint_line(mid, cursor);
             if a.distance(b) < 1e-9 {
+                dot_at(mid);
                 return;
             }
             // Both halves, the middle dot and the whole length (`entity_tools/midpoint-line-01.png`).
@@ -2464,7 +2494,7 @@ fn draw_rubber(
             labels.push(LabelSpec {
                 avoid_axes: false,
                 ..live_label(
-                    u.live(a.distance(b)),
+                    u.live_text(a.distance(b)),
                     map.to_screen(mid),
                     Some((down, 10.0)),
                 )
@@ -2472,6 +2502,7 @@ fn draw_rubber(
         }
         DrawState::AlignedRect { p0, p1: None } => {
             if p0.distance(cursor) < 1e-9 {
+                dot_at(p0);
                 return;
             }
             stroke(
@@ -2500,7 +2531,7 @@ fn draw_rubber(
                 let mid = c[i].midpoint(c[j]);
                 let out = (map.to_screen(mid) - map.to_screen(center)).normalize_or_zero();
                 labels.push(live_label(
-                    u.live(c[i].distance(c[j])),
+                    u.live_text(c[i].distance(c[j])),
                     map.to_screen(mid),
                     Some((out, 12.0)),
                 ));
@@ -2508,6 +2539,7 @@ fn draw_rubber(
         }
         DrawState::Circle3 { p1, p2: None } => {
             if p1.distance(cursor) < 1e-9 {
+                dot_at(p1);
                 return;
             }
             // The chord between the first two points (`circle_arc.md`).
@@ -2533,7 +2565,7 @@ fn draw_rubber(
                     ring_at(cursor);
                     // "Ø…" just above the center.
                     labels.push(live_label(
-                        format!("Ø{}", u.live(2.0 * r)),
+                        format!("Ø{}", u.live_text(2.0 * r)),
                         map.to_screen(center),
                         Some((Vec2::new(0.0, -1.0), 12.0)),
                     ));
@@ -2576,7 +2608,11 @@ fn draw_rubber(
                 let mid = map.to_screen(center + dir * (r * 0.6));
                 let n = map.to_screen(center + away) - map.to_screen(center);
                 // The whole axis, as the box and the dimensions give it (T4 judge).
-                live_label(u.live(2.0 * r), mid, Some((n.normalize_or_zero(), 10.0)))
+                live_label(
+                    u.live_text(2.0 * r),
+                    mid,
+                    Some((n.normalize_or_zero(), 10.0)),
+                )
             };
             labels.push(axis_label(el.u(), el.major(), -el.u().perp()));
             if major.is_some() {
@@ -2610,7 +2646,7 @@ fn draw_rubber(
                 None => {
                     // The diameter, as the box that follows sets it (T3 judge).
                     let mut l = chord_label((map, u), center, cursor, obstacles);
-                    l.text = format!("Ø{}", u.live(2.0 * r));
+                    l.text = format!("Ø{}", u.live_text(2.0 * r));
                     labels.push(l);
                 }
                 Some(_) => {
@@ -2635,7 +2671,7 @@ fn chord_label(
     obstacles: &[(SVec2, SVec2)],
 ) -> LabelSpec {
     let (sa, sb) = (map.to_screen(a), map.to_screen(b));
-    let text = u.live(a.distance(b));
+    let text = u.live_text(a.distance(b));
     match free_spot(map, sa, sb, &text, 13.0, obstacles) {
         Some((at, n)) => LabelSpec {
             avoid_axes: false,
@@ -3695,9 +3731,6 @@ fn sync_labels(
     mut q: Query<(
         Entity,
         &SketchLabel,
-        &mut Text,
-        &mut TextColor,
-        &mut TextFont,
         &mut Node,
         &mut UiTransform,
         &ComputedNode,
@@ -3707,6 +3740,7 @@ fn sync_labels(
     )>,
     q_children: Query<&Children>,
     mut q_icon: Query<(&mut Node, &mut ImageNode), (With<SketchLabelIcon>, Without<SketchLabel>)>,
+    mut q_text: Query<(&mut Text, &mut TextColor, &mut TextFont), With<SketchLabelText>>,
     mut commands: Commands,
 ) {
     // In the viewport area, or the flat view while a sketch on the flat is edited (P3I.6): a
@@ -3721,28 +3755,16 @@ fn sync_labels(
         return;
     }
     let mut have = 0;
-    for (
-        e,
-        l,
-        mut text,
-        mut color,
-        mut font,
-        mut node,
-        mut transform,
-        computed,
-        mut vis,
-        mut bg,
-        mut name,
-    ) in &mut q
-    {
+    for (e, l, mut node, mut transform, computed, mut vis, mut bg, mut name) in &mut q {
         let Some(spec) = labels.0.get(l.0) else {
             commands.entity(e).try_despawn();
             continue;
         };
         have = have.max(l.0 + 1);
+        let icon_shown = spec.variable && !spec.text.is_empty();
         for c in q_children.get(e).into_iter().flatten() {
             if let Ok((mut icon_node, mut image)) = q_icon.get_mut(*c) {
-                let display = if spec.variable && !spec.text.is_empty() {
+                let display = if icon_shown {
                     Display::Flex
                 } else {
                     Display::None
@@ -3754,24 +3776,34 @@ fn sync_labels(
                     image.color = spec.color;
                 }
             }
+            if let Ok((mut text, mut color, mut font)) = q_text.get_mut(*c) {
+                if text.0 != spec.text {
+                    text.0 = spec.text.clone();
+                }
+                color.set_if_neq(TextColor(spec.color));
+                let want_size = bevy::text::FontSize::Px(spec.size);
+                if font.font_size != want_size {
+                    font.font_size = want_size;
+                }
+                if font.weight != spec.weight {
+                    font.weight = spec.weight;
+                }
+            }
         }
         let want_name = label_name(spec);
         if name.as_str() != want_name {
             name.set(want_name);
         }
-        if text.0 != spec.text {
-            text.0 = spec.text.clone();
-        }
-        color.set_if_neq(TextColor(spec.color));
-        let want_size = bevy::text::FontSize::Px(spec.size);
-        if font.font_size != want_size {
-            font.font_size = want_size;
-        }
-        if font.weight != spec.weight {
-            font.weight = spec.weight;
-        }
         bg.set_if_neq(BackgroundColor(spec.background.unwrap_or(Color::NONE)));
-        let pad = UiRect::all(Val::Px(if spec.background.is_some() { 2.0 } else { 0.0 }));
+        let p = if spec.background.is_some() {
+            LABEL_PAD
+        } else {
+            0.0
+        };
+        let mut pad = UiRect::all(Val::Px(p));
+        if icon_shown {
+            pad.left = Val::Px(p + spec.size + ICON_GAP);
+        }
         if node.padding != pad {
             node.padding = pad;
         }
@@ -3825,7 +3857,6 @@ fn sync_labels(
             .spawn((
                 Name::new(label_name(spec)),
                 SketchLabel(i),
-                theme.text(spec.text.clone(), spec.size, spec.weight, spec.color),
                 Node {
                     position_type: PositionType::Absolute,
                     ..default()
@@ -3838,25 +3869,35 @@ fn sync_labels(
                 Pickable::IGNORE,
                 // Over the glyphs, under the sketch dialog and other overlays in the viewport.
                 ZIndex(-1),
-                children![(
-                    Name::new("dim-label-variable"),
-                    SketchLabelIcon,
-                    cadrs_ui::Icon::new("variables", spec.size),
-                    ImageNode {
-                        color: spec.color,
-                        ..default()
-                    },
-                    Node {
-                        display: Display::None,
-                        position_type: PositionType::Absolute,
-                        right: Val::Percent(100.0),
-                        margin: UiRect::right(Val::Px(3.0)),
-                        width: Val::Px(spec.size),
-                        height: Val::Px(spec.size),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                )],
+                children![
+                    (
+                        SketchLabelText,
+                        theme.text(spec.text.clone(), spec.size, spec.weight, spec.color),
+                        KeepColors,
+                        Pickable::IGNORE,
+                    ),
+                    (
+                        Name::new("dim-label-variable"),
+                        SketchLabelIcon,
+                        cadrs_ui::Icon::new("variables", spec.size),
+                        ImageNode {
+                            color: spec.color,
+                            ..default()
+                        },
+                        // (In the label's left padding, widened for it: the label's background
+                        // knocks the dimension line out behind it too.)
+                        Node {
+                            display: Display::None,
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(LABEL_PAD),
+                            top: Val::Px(LABEL_PAD),
+                            width: Val::Px(spec.size),
+                            height: Val::Px(spec.size),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    )
+                ],
             ))
             .id();
         commands.entity(area).add_child(label);

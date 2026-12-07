@@ -162,6 +162,70 @@ fn each_type_allows_its_motion_and_no_other() {
 }
 
 #[test]
+fn an_offset_offers_the_translations_its_mate_holds() {
+    // #556: a Planar mate holds one distance, so its offset has one field.
+    let none = MateOffset::default();
+    assert_eq!(none.held(MateType::Planar), [false, false, true]);
+    assert_eq!(none.held(MateType::Slider), [true, true, false]);
+    assert_eq!(none.held(MateType::Cylindrical), [true, true, false]);
+    assert_eq!(none.held(MateType::Parallel), [false; 3]);
+    assert_eq!(none.held(MateType::Fastened), [true; 3]);
+    // Turned a quarter about X, the plane's normal is the second connector's Y.
+    let quarter = MateOffset {
+        axis: 0,
+        angle: std::f64::consts::FRAC_PI_2,
+        ..none
+    };
+    assert_eq!(quarter.held(MateType::Planar), [false, true, false]);
+
+    // Against the solver: a translation not offered leaves a placed mate holding; one offered
+    // doesn't (a Pin slot's X is held only once the pin has turned in the slot).
+    let turns = [
+        (0, 0.0),
+        (0, std::f64::consts::FRAC_PI_2),
+        (1, 0.5),
+        (2, 0.7),
+    ];
+    for t in CONNECTOR_TYPES {
+        for (axis, angle) in turns {
+            let offset = MateOffset {
+                translation: [3.0, -5.0, 7.0],
+                axis,
+                angle,
+            };
+            let mut asm = two(t, Pose::translation([40.0, -20.0, 15.0]));
+            asm.mates[0].mate_mut().unwrap().offset = Some(offset);
+            let s = solver::solve(
+                &asm,
+                &frame_of,
+                &SolveOptions {
+                    snap: Some(MateId::from_u128(1)),
+                    ..Default::default()
+                },
+            );
+            assert!(s.converged, "{t:?}");
+            apply(&mut asm, &s);
+            assert!(solver::unsatisfied(&asm, &frame_of).is_empty(), "{t:?}");
+            for (k, held) in offset.held(t).into_iter().enumerate() {
+                let mut moved = offset;
+                moved.translation[k] += 11.0;
+                let mut m = asm.clone();
+                m.mates[0].mate_mut().unwrap().offset = Some(moved);
+                let holds = solver::unsatisfied(&m, &frame_of).is_empty();
+                if !held {
+                    assert!(
+                        holds,
+                        "{t:?} turned {angle} about {axis}: {k} is not offered"
+                    );
+                } else if t != MateType::PinSlot {
+                    assert!(!holds, "{t:?} turned {angle} about {axis}: {k} is offered");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn offset_z_moves_the_rod_by_the_offset() {
     // A8.1 / A15.12: Fastened with Offset Z 0.5 in. The first connector (the rod's top edge)
     // ends 0.5 in along the second's Z (the flange hole's), same axes.

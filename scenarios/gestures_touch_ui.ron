@@ -1,0 +1,43 @@
+// Issues #545 and #544: a phone's fingers on the UI and the view.
+// Two fingers turned about each other roll the view. A finger put down on a tool with a menu
+// opens it, and lifted on one of its items picks that. A dialog folds to its title bar, out of
+// the view's way. The line tool shows a dot where its first end was tapped.
+// 01 the sketch dialog folded, the line's first end a dot.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        // Two fingers 200 px apart, turned 30° clockwise about the point between them.
+        ExpectValue("view-roll", 0),
+        Twist(ui_at("viewport-area", 0.5, 0.5), 200, 30),
+        ExpectNear("view-roll", 30, 0.01),
+        Twist(ui_at("viewport-area", 0.5, 0.5), 200, -30),
+        ExpectNear("view-roll", 0, 0.01),
+        // A finger down on Pattern, dragged down its menu and lifted on Circular.
+        ExpectValue("menus-open", 0),
+        TouchDown(ui("pattern")),
+        WaitFor("pattern-menu"),
+        TouchMove(ui("pattern-menu-circular")),
+        TouchUp,
+        WaitFor("circular-pattern-dialog"),
+        ExpectValue("menus-open", 0),
+        Tap(ui("circular-pattern-dialog-cancel")),
+        // A sketch, its dialog folded by the arrow in its title bar and unfolded again.
+        Tap(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Tap(world(-43.7, -43.9)),
+        ExpectValue("dialogs-folded", 0),
+        Tap(ui("sketch-dialog-collapse")),
+        ExpectValue("dialogs-folded", 1),
+        Key("N"),
+        Key("L"),
+        Tap(world(-60, 7.5)),
+        Screenshot("01-folded-dialog-first-end"),
+        Tap(world(-52.5, 45)),
+        Key("Escape"),
+        ExpectValue("sketch-curves", 1),
+        Tap(ui("sketch-dialog-collapse")),
+        ExpectValue("dialogs-folded", 0),
+        Tap(ui("sketch-dialog-accept")),
+    ],
+)

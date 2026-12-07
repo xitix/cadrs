@@ -27,6 +27,8 @@
 
 pub mod create_assembly;
 pub mod dialogs;
+#[cfg(feature = "ecad")]
+pub mod ecad;
 #[cfg(feature = "kicad")]
 pub mod kicad;
 pub mod manipulator;
@@ -345,7 +347,6 @@ struct SearchStep;
 
 /// The toolbar of a PCB Studio tab (built by `cadrs_app::document` for the active tab).
 pub fn toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
-    cadrs_app::document::feature_list_toggle(tb, t);
     // (`tip` is a catalog key.)
     let tool = |name: &'static str, icon: &'static str, tip: &'static str| {
         ToolButton::new(name, icon)

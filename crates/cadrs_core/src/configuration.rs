@@ -401,6 +401,9 @@ pub struct ConfigInput {
     /// Its configured parameters: the configuration table's columns (a List's, a Checkbox's).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<ConfiguredParam>,
+    /// A Checkbox whose own `#name` was removed: it sets its columns only, as Onshape's do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_variable: bool,
 }
 
 impl ConfigInput {
@@ -420,6 +423,7 @@ impl ConfigInput {
                 default: 0,
             },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
@@ -430,6 +434,7 @@ impl ConfigInput {
             name: name.into(),
             kind: InputKind::Checkbox { default },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
@@ -440,13 +445,18 @@ impl ConfigInput {
             name: name.into(),
             kind: InputKind::Value { kind, default },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
-    /// Whether `#name` is a variable (a Checkbox's 1 or 0, a Value's value; a List's name is
-    /// its title, its columns the variables).
+    /// Whether `#name` is a variable (a Checkbox's 1 or 0 unless removed, a Value's value; a
+    /// List's name is its title, its columns the variables).
     pub fn defines_variable(&self) -> bool {
-        !matches!(self.kind, InputKind::List { .. })
+        match self.kind {
+            InputKind::List { .. } => false,
+            InputKind::Checkbox { .. } => !self.no_variable,
+            InputKind::Value { .. } => true,
+        }
     }
 
     /// The id of the Variable feature a rebuild sees for its `#name` ([`input_features`]):
@@ -1210,7 +1220,7 @@ pub fn input_features(
     };
     for (input, r) in cfg.inputs.iter().zip(cfg.resolve(values)) {
         match (&input.kind, r) {
-            (InputKind::Checkbox { .. }, Resolved::Checked(c)) => push(
+            (InputKind::Checkbox { .. }, Resolved::Checked(c)) if input.defines_variable() => push(
                 &input.name,
                 VariableKind::Number,
                 if c { 1.0 } else { 0.0 },
@@ -1670,7 +1680,8 @@ pub fn copy_of(doc: &Document, element: ElementId) -> Option<(ElementId, ConfigV
 
 /// The value of configuration input `name` (any case) for `element` as a property shows it
 /// (#494: `{Size}` in a Description): a List's row name, a checked Checkbox's name (nothing unchecked), a Value's
-/// number without its unit (`40`, so `M{Size}x{Length}` reads `M8x40`). A configured copy's
+/// number without its unit, a length in the document's units (`40`, so `M{Size}x{Length}`
+/// reads `M8x40`). A configured copy's
 /// values, else the studio's active ones; `None` without such an input.
 pub fn input_text(doc: &Document, element: ElementId, name: &str) -> Option<String> {
     let (studio, values) = match copy_of(doc, element) {
@@ -1698,7 +1709,15 @@ pub fn input_text(doc: &Document, element: ElementId, name: &str) -> Option<Stri
                     String::new()
                 }
             }
-            (Resolved::Number(x), _) => {
+            (Resolved::Number(x), kind) => {
+                // A length in the document's units (2 in reads "2", not "50.8").
+                let x = match kind {
+                    InputKind::Value {
+                        kind: ValueKind::Length,
+                        ..
+                    } => x / doc.units.length.mm(),
+                    _ => x,
+                };
                 let s = format!("{x:.6}");
                 let s = s.trim_end_matches('0').trim_end_matches('.');
                 // (A tiny negative rounds to "-0".)

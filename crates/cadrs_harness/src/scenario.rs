@@ -176,6 +176,9 @@ pub enum Step {
     /// A finger put down on a touch screen at the target and left there (for what shows while
     /// it is down: `WaitFor("touch-held")`, a screenshot).
     TouchDown(Target),
+    /// The finger put down with [`Step::TouchDown`] moved to the target in several steps and
+    /// left there (for what only shows once it is down: a menu its button opened).
+    TouchMove(Target),
     /// The finger put down with [`Step::TouchDown`] lifted where it is.
     TouchUp,
     /// A finger held still at the first target until it counts as held, then moved to the
@@ -187,6 +190,10 @@ pub enum Step {
     /// Two fingers on a touch screen about the target, moved from `from` px apart to `to` px
     /// apart: `Pinch(target, from, to)`. Apart zooms in.
     Pinch(Target, f32, f32),
+    /// Two fingers on a touch screen about the target, `apart` px from each other, turned
+    /// about it by `degrees` (clockwise is positive): `Twist(target, apart, degrees)`. Rolls a
+    /// 3D view.
+    Twist(Target, f32, f32),
     /// Press a key (or modifier, such as `"Ctrl"`) and keep it down.
     KeyDown(String),
     /// Release a key pressed with [`Step::KeyDown`].
@@ -260,6 +267,8 @@ impl Step {
             | Step::Tap(a)
             | Step::TouchHold(a)
             | Step::TouchDown(a)
+            | Step::TouchMove(a)
+            | Step::Twist(a, ..)
             | Step::Pinch(a, ..) => t(a),
             Step::Drag(a, b)
             | Step::RightDrag(a, b)

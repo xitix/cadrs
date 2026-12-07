@@ -1426,6 +1426,22 @@ pub trait Kernel {
     /// the sums.
     fn compound(&mut self, bodies: &[BodyId]) -> Result<OpResult>;
 
+    /// Copies of `faces` of `body` as a surface body of their own (issue #456's Publish
+    /// geometry): each face keeps its surface and its edges, and faces that shared an edge
+    /// still share it. The history has each face `modified` from the face it copies.
+    fn copy_faces(&mut self, body: BodyId, faces: &[FaceId]) -> Result<OpResult> {
+        let _ = (body, faces);
+        Err(KernelError::Unsupported("copying faces"))
+    }
+
+    /// The exact curve of edge `edge` of `body` over the edge's own range, as a B-spline
+    /// (a line, circle or ellipse as its exact rational B-spline), running the way the edge
+    /// runs (issue #456: a published edge becomes a curve).
+    fn edge_bspline(&self, body: BodyId, edge: EdgeId) -> Result<Bspline3> {
+        let _ = (body, edge);
+        Err(KernelError::Unsupported("an edge's curve"))
+    }
+
     /// Reads a STEP file (the Import feature): one body per solid in the file, in the reader's
     /// order (lengths converted to mm). A file without solids gives its shells or faces as one
     /// surface body.
@@ -1444,6 +1460,9 @@ pub trait Kernel {
 
     /// A surface filling a closed chain of curves (Onshape's Fill).
     fn fill(&mut self, spec: &FillSpec) -> Result<OpResult>;
+
+    /// The patches of a net of curves, sewn into one sheet ([`CurvePatchesSpec`]).
+    fn curve_patches(&mut self, spec: &CurvePatchesSpec) -> Result<OpResult>;
 
     /// Sews surface bodies that meet along their edges into one solid, if they close it.
     fn sew_solid(&mut self, bodies: &[BodyId], tol: f64) -> Result<OpResult>;

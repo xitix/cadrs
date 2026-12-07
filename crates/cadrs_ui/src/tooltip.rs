@@ -13,6 +13,9 @@
 //!   (a toolbar button's, from the documentation: [`crate::TooltipDetails`]). The card is a
 //!   panel with a notch pointing at its element; it stays while the pointer is on it, and for
 //!   a moment after the pointer left the element, so it can be reached and read.
+//! - On a touch screen the pointer stays where a finger tapped, on the button it tapped: no
+//!   tooltip comes of that. A finger held still on an element shows its tooltip, for as long
+//!   as it is held (issue #545).
 //! - [`Tooltip::error`] explains why something failed (a feature-list row in error): white,
 //!   with a red accent and dark text, left-aligned under its element and wrapped to the
 //!   element's width, so it stays inside the panel the element is in.
@@ -399,12 +402,20 @@ fn update_tooltips(
     q_menu_items: Query<(), With<crate::menu::MenuItemState>>,
     q_cards: Query<&Hovered, With<TooltipBubble>>,
     q_hover_menus: Query<&crate::menu::HoverMenuAnchor>,
+    (finger, touching): (
+        Option<Res<crate::gesture::FingerPointer>>,
+        Option<Res<crate::gesture::Touching>>,
+    ),
     // (Not there in an app without a window: a test's.)
     mut redraw: Option<ResMut<Messages<bevy::window::RequestRedraw>>>,
 ) {
     let menus_open = !q_menus.is_empty();
+    // A pointer a finger left behind hovers nothing, unless the finger is held there.
+    let finger_gone =
+        finger.is_some_and(|f| f.0) && !touching.is_some_and(|t| t.fingers.held().is_some());
     let hovered = q_owners
         .iter()
+        .filter(|_| !finger_gone)
         // While a menu is open only its own items' tooltips show.
         .filter(|(e, ..)| !menus_open || q_menu_items.contains(*e))
         // A button whose menu opened under the pointer has that menu where its tooltip would
@@ -515,7 +526,11 @@ fn update_tooltips(
     let size = node.size() * scale;
     let t = &*theme;
     let text = tooltip.text.clone();
-    let caps = tooltip.keycaps();
+    let caps = if t.show_shortcuts {
+        tooltip.keycaps()
+    } else {
+        Vec::new()
+    };
     let link = tooltip.link.clone();
     if tooltip.style == TooltipStyle::Card {
         let bubble = commands

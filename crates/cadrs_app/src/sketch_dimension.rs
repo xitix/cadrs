@@ -137,15 +137,12 @@ pub fn dim_at(overlay: &SketchOverlay, p: Vec2) -> Option<DimensionId> {
         .map(|l| l.id)
 }
 
-/// The text a dimension shows: "50", "Ø20", "R8", "30°" (`live` shows 5 decimals, as while the
-/// dimension follows the cursor), in the workspace units.
-pub fn dimension_text(d: &Dimension, live: bool, u: &units::Units) -> String {
+/// The text a dimension shows: "50", "Ø20", "R8", "30°", in the workspace units and to their
+/// decimal places, also while the dimension follows the cursor (#536); with their **Show units
+/// on dimensions** on, a length carries its unit: "50 mm", "Ø20 mm".
+pub fn dimension_text(d: &Dimension, u: &units::Units) -> String {
     let q = d.kind.quantity();
-    let v = if live {
-        u.live_value(d.value, q)
-    } else {
-        u.value(d.value, q)
-    };
+    let v = u.value(d.value, q) + &u.suffix(q);
     match d.kind {
         DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{v}"),
         DimensionKind::Radius { .. } => format!("R{v}"),
@@ -176,17 +173,17 @@ pub fn shown_formula<'a>(
 
 /// [`dimension_text`] of dimension `id` of `sketch`. With the sketch dialog's **Show
 /// expressions** on, one typed as a formula shows it instead of its value (P3F.4:
-/// "Ø#piston_d + #clearance"; [`shown_formula`]), as Onshape does.
+/// "Ø#piston_d + #clearance"; [`shown_formula`]), as Onshape does. One typed as a number in
+/// some unit ("3 in") shows in the workspace units all the same: only its editor opens on it.
 pub fn dimension_text_of(
     sketch: &cadrs_sketch::Sketch,
     id: DimensionId,
     d: &Dimension,
-    live: bool,
     u: &units::Units,
     expressions: bool,
 ) -> String {
-    let v = dimension_text(d, live, u);
-    match shown_formula(sketch, id, d, u).filter(|_| expressions) {
+    let v = dimension_text(d, u);
+    match shown_formula(sketch, id, d, u).filter(|e| expressions && units::is_formula(e)) {
         Some(e) => match d.kind {
             DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{e}"),
             DimensionKind::Radius { .. } => format!("R{e}"),
@@ -436,7 +433,7 @@ fn place(world: &mut World, mut d: Dimension) {
         // Placed where it was shown while following the cursor.
         if let Some(map) = map {
             let u = world.resource::<crate::WorkspaceUnits>().0;
-            let text = dimension_text(&d, true, &u);
+            let text = dimension_text(&d, &u);
             d = crate::sketch_draw::clear_of_arrows(sk, &map, d, &text);
         }
     }
@@ -643,19 +640,19 @@ pub fn open_editor(world: &mut World, id: DimensionId) {
     let variables = listed_variables(world);
     let entity = world
         .spawn((
-            // "50 mm" with the number selected, as Onshape opens it (typing replaces the
-            // number and keeps the unit).
+            // "50 mm", all selected, as Onshape opens it: typing replaces the unit too, so
+            // "3in" reads as 3 inches (not "3in mm"), and a bare "3" is in the workspace unit.
             // P3F.4: a dimension typed as a formula opens on it, all selected. (The wheel
             // steps a formula of constants from its value; one of variables it leaves.)
             match editor_formula(world, id, &d, &u) {
+                // Typed as "3 in": it opens as typed, whatever the workspace unit, and the
+                // wheel steps it in its own unit, to "4 in".
+                Some(e) if units::is_value_with_unit(&e) => DimEdit::new("dimension-edit", e),
                 Some(e) => {
                     let plain = (!units::names_variable(&e)).then(|| u.with_unit(d.value, q));
-                    DimEdit::new("dimension-edit", e.clone())
-                        .select_prefix(e.chars().count())
-                        .wheel_from(plain)
+                    DimEdit::new("dimension-edit", e).wheel_from(plain)
                 }
-                None => DimEdit::new("dimension-edit", u.with_unit(d.value, q))
-                    .select_prefix(u.live_value(d.value, q).chars().count()),
+                None => DimEdit::new("dimension-edit", u.with_unit(d.value, q)),
             }
             .variables(variables)
             .build(&theme),
@@ -853,9 +850,11 @@ fn set_value(world: &mut World, id: DimensionId, value: f64, text: &str) {
     };
     let (element, feature) = (s.element, s.feature);
     // P3F.4: a formula is kept with the value, so it opens again as typed (#205: "100/2", not
-    // just 50); one naming a variable is also re-evaluated when the variable changes. A plain
-    // value drops it.
-    let expr = units::is_formula(text).then(|| text.trim().to_string());
+    // just 50); one naming a variable is also re-evaluated when the variable changes. So is a
+    // number with its unit ("3 in" in a millimetre workspace), which then opens in that unit,
+    // though the sketch shows it in the workspace's. A bare number drops it.
+    let expr = (units::is_formula(text) || units::is_value_with_unit(text))
+        .then(|| text.trim().to_string());
     let old_expr = world_sketch(world).and_then(|s| s.expression(id).map(str::to_string));
     let same = world_sketch(world)
         .and_then(|s| s.dimensions.get(id))
@@ -1126,19 +1125,29 @@ mod tests {
         let c = s.add_line(SVec2::ZERO, SVec2::new(1.0, 0.0));
         let (a, b) = s.curve_ends(c).unwrap();
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), false, &mm),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), &mm),
             "50"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), true, &mm),
-            "33.17389"
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &mm),
+            "33.174"
+        );
+        // To the workspace's decimal places, trailing zeros dropped (#536).
+        let two = units::Units::new(units::LengthUnit::Millimeter, 2);
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &two),
+            "33.17"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Diameter { curve: c }, 20.0), false, &mm),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), &two),
+            "50"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 20.0), &mm),
             "Ø20"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), false, &mm),
+            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), &mm),
             "R8.5"
         );
         let cr = cadrs_sketch::CurveRef::Curve(c);
@@ -1154,7 +1163,6 @@ mod tests {
                     },
                     47.7291
                 ),
-                false,
                 &mm
             ),
             "47.729°"
@@ -1162,12 +1170,47 @@ mod tests {
         // In inches.
         let inch = units::Units::new(units::LengthUnit::Inch, 3);
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), false, &inch),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), &inch),
             "2"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), false, &inch),
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), &inch),
             "Ø1"
+        );
+        // With the unit shown (#536): lengths carry it, angles and side counts don't.
+        let inch = inch.with_show_unit(true);
+        let mm = mm.with_show_unit(true);
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), &inch),
+            "2 in"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), &inch),
+            "Ø1 in"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), &mm),
+            "R8.5 mm"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &mm),
+            "33.174 mm"
+        );
+        assert_eq!(
+            dimension_text(
+                &d(
+                    DimensionKind::Angle {
+                        a: cr,
+                        b: cr,
+                        flip_a: false,
+                        flip_b: false,
+                        ccw: None,
+                    },
+                    47.7291
+                ),
+                &mm
+            ),
+            "47.729°"
         );
     }
 
@@ -1263,6 +1306,19 @@ mod tests {
         );
     }
 
+    /// The editor opens on "50 mm" all selected, so what is typed is the whole text: a unit
+    /// typed with the number is read as that unit, and a bare number as the workspace unit.
+    #[test]
+    fn a_unit_typed_with_the_number_is_read_as_that_unit() {
+        let (app, dim) = variables_app();
+        let w = app.world();
+        let v = value_for(w, dim, "3in").unwrap();
+        assert!((v - 76.2).abs() < 1e-9, "{v}");
+        assert_eq!(value_for(w, dim, "3"), Ok(3.0));
+        // What the old number-only selection gave ("3in" typed over the "50" of "50 mm").
+        assert!(value_for(w, dim, "3in mm").is_err());
+    }
+
     #[test]
     fn a_new_variable_goes_above_the_sketch_in_one_step() {
         let (mut app, dim) = variables_app();
@@ -1309,7 +1365,7 @@ mod tests {
             (
                 d.value,
                 shown_formula(s, dim, &d, u).map(str::to_string),
-                dimension_text_of(s, dim, &d, false, u, true),
+                dimension_text_of(s, dim, &d, u, true),
             )
         };
         set_value(w, dim, 50.0, " 100/2 ");
@@ -1323,16 +1379,53 @@ mod tests {
         set_value(w, dim, 60.0, "120/2");
         assert_eq!(shown(w, &mm).1.as_deref(), Some("120/2"));
         assert_eq!(w.resource::<ActiveDocument>().history.undo_len(), steps + 1);
-        // The same again changes nothing; the same value typed plainly drops the formula.
+        // The same again changes nothing; the same value typed as a bare number drops the
+        // formula.
         set_value(w, dim, 60.0, "120/2");
         assert_eq!(w.resource::<ActiveDocument>().history.undo_len(), steps + 1);
-        set_value(w, dim, 60.0, "60 mm");
+        set_value(w, dim, 60.0, "60");
         assert_eq!(shown(w, &mm), (60.0, None, "Ø60".into()));
         // A formula of variables shows whatever the unit.
         set_value(w, dim, 12.0, "#above + 2");
         assert_eq!(shown(w, &inch).1.as_deref(), Some("#above + 2"));
         let s = world_sketch(w).unwrap();
         assert_eq!(s.variable_expression(dim), Some("#above + 2"));
+    }
+
+    /// A value typed with its unit ("3 in" in a millimetre workspace) shows on the sketch in
+    /// the workspace units, even with expressions shown, but is kept so its editor opens on
+    /// "3 in", in any workspace unit. Typing the same length in another unit records it; a bare
+    /// number drops it.
+    #[test]
+    fn a_value_typed_in_its_own_unit_opens_in_it() {
+        let (mut app, dim) = variables_app();
+        let w = app.world_mut();
+        let mm = units::Units::default();
+        let inch = units::Units::new(units::LengthUnit::Inch, 3);
+        let shown = |w: &World, u: &units::Units| {
+            let s = world_sketch(w).unwrap();
+            let d = s.dimensions[dim];
+            (
+                d.value,
+                shown_formula(s, dim, &d, u).map(str::to_string),
+                dimension_text_of(s, dim, &d, u, true),
+            )
+        };
+        let value = units::eval("3 in", units::Quantity::Length).unwrap();
+        set_value(w, dim, value, " 3 in ");
+        assert_eq!(shown(w, &mm), (value, Some("3 in".into()), "Ø76.2".into()));
+        // The unit is the typed one, so the workspace's changing leaves it.
+        assert_eq!(shown(w, &inch), (value, Some("3 in".into()), "Ø3".into()));
+        // The workspace unit typed out is kept too.
+        set_value(w, dim, 50.0, "50 mm");
+        assert_eq!(shown(w, &inch).1.as_deref(), Some("50 mm"));
+        // The same length in another unit: no new value, but the unit is recorded.
+        let steps = w.resource::<ActiveDocument>().history.undo_len();
+        set_value(w, dim, 50.0, "5 cm");
+        assert_eq!(shown(w, &mm), (50.0, Some("5 cm".into()), "Ø50".into()));
+        assert_eq!(w.resource::<ActiveDocument>().history.undo_len(), steps + 1);
+        set_value(w, dim, 50.0, "50");
+        assert_eq!(shown(w, &mm), (50.0, None, "Ø50".into()));
     }
 
     #[test]

@@ -57,6 +57,35 @@ pub const POINT_TOLERANCE_PX: f64 = 7.0;
 /// Curves are hit within this many pixels.
 pub const CURVE_TOLERANCE_PX: f64 = 5.0;
 
+/// Whether the pointer is a finger (the app says): a finger covers what a mouse's arrow points
+/// at, and picks from further off ([`point_tolerance_px`], [`curve_tolerance_px`]).
+static COARSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How much further off a finger picks than a mouse.
+const COARSE_SCALE: f64 = 2.2;
+
+pub fn set_coarse_pointer(coarse: bool) {
+    COARSE.store(coarse, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn coarse_pointer() -> bool {
+    COARSE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn coarse_scale() -> f64 {
+    if coarse_pointer() { COARSE_SCALE } else { 1.0 }
+}
+
+/// [`POINT_TOLERANCE_PX`] for the pointer in use.
+pub fn point_tolerance_px() -> f64 {
+    POINT_TOLERANCE_PX * coarse_scale()
+}
+
+/// [`CURVE_TOLERANCE_PX`] for the pointer in use.
+pub fn curve_tolerance_px() -> f64 {
+    CURVE_TOLERANCE_PX * coarse_scale()
+}
+
 /// Maximum angle per segment when tessellating circles and arcs for picking and drawing.
 /// Arcs, circles and ellipses on the same angle grid as region outlines (`geom::aligned_params`).
 const PICK_STEP: f64 = crate::geom::CURVE_STEP;
@@ -112,7 +141,7 @@ pub fn axis_hit(cursor: Vec2, half: f64, to_screen: impl Fn(Vec2) -> Vec2) -> Op
         entity,
         distance: dist_point_segment(cursor, to_screen(a), to_screen(b)),
     })
-    .filter(|h| h.distance <= CURVE_TOLERANCE_PX)
+    .filter(|h| h.distance <= curve_tolerance_px())
     .min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
@@ -136,7 +165,7 @@ pub fn hit_test(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> O
         .points
         .iter()
         .map(|(k, p)| (k, to_screen(p.pos).distance(cursor)))
-        .filter(|(_, d)| *d <= POINT_TOLERANCE_PX)
+        .filter(|(_, d)| *d <= point_tolerance_px())
         // (After the distance test: `hidden_point` looks at every curve.)
         .filter(|(k, _)| !s.hidden_point(*k))
         .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -147,7 +176,7 @@ pub fn hit_test(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> O
         });
     }
     let origin = to_screen(Vec2::ZERO).distance(cursor);
-    if origin <= POINT_TOLERANCE_PX {
+    if origin <= point_tolerance_px() {
         return Some(Hit {
             entity: Entity::Origin,
             distance: origin,
@@ -165,7 +194,7 @@ pub fn hit_test(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> O
         .map(|k| (Entity::Text(k), text_distance_px(s, k, cursor, &to_screen)));
     curve
         .chain(text)
-        .filter(|(_, d)| *d <= CURVE_TOLERANCE_PX)
+        .filter(|(_, d)| *d <= curve_tolerance_px())
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(entity, distance)| Hit { entity, distance })
 }

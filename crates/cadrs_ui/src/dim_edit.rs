@@ -129,7 +129,6 @@ pub struct DimEditMessage;
 pub struct DimEdit {
     name: Cow<'static, str>,
     value: String,
-    select: Option<usize>,
     variables: Vec<ListedVariable>,
     wheel_from: Option<String>,
 }
@@ -150,7 +149,6 @@ impl DimEdit {
         Self {
             name: name.into(),
             value: value.into(),
-            select: None,
             variables: Vec::new(),
             wheel_from: None,
         }
@@ -166,13 +164,6 @@ impl DimEdit {
     /// The variables `#` lists.
     pub fn variables(mut self, variables: Vec<ListedVariable>) -> Self {
         self.variables = variables;
-        self
-    }
-
-    /// Selects only the first `chars` characters when it opens (the number of "50 mm"), rather
-    /// than the whole value.
-    pub fn select_prefix(mut self, chars: usize) -> Self {
-        self.select = Some(chars);
         self
     }
 
@@ -290,7 +281,7 @@ impl DimEdit {
                                 height: Val::Px(18.0),
                                 ..default()
                             },
-                            FocusAndSelect(self.select),
+                            FocusAndSelect,
                         ),
                         (
                             Name::new(format!("{name}-accept")),
@@ -426,22 +417,13 @@ fn on_button_click(
 /// Focuses the field and selects its value as soon as it exists.
 #[derive(Component, Debug, Clone, Copy)]
 #[component(on_insert = on_focus_and_select)]
-struct FocusAndSelect(Option<usize>);
+struct FocusAndSelect;
 
 fn on_focus_and_select(mut world: DeferredWorld, ctx: HookContext) {
     let e = ctx.entity;
-    let prefix = world.get::<FocusAndSelect>(e).and_then(|f| f.0);
     world.commands().queue(move |world: &mut World| {
         if let Some(mut text) = world.get_mut::<EditableText>(e) {
-            match prefix {
-                Some(n) => {
-                    text.queue_edit(TextEdit::TextStart(false));
-                    for _ in 0..n {
-                        text.queue_edit(TextEdit::Right(true));
-                    }
-                }
-                None => text.queue_edit(TextEdit::SelectAll),
-            }
+            text.queue_edit(TextEdit::SelectAll);
         }
         if let Some(mut focus) = world.get_resource_mut::<InputFocus>() {
             focus.set(e, FocusCause::Pressed);

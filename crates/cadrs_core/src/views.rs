@@ -74,6 +74,9 @@ pub struct ViewGeometry {
     pub threads: Vec<ThreadInfo>,
     /// The studio's Chamfer features' specs, by feature id (chamfer dimensions, P3C.8).
     pub chamfers: HashMap<uuid::Uuid, ChamferInfo>,
+    /// The Thread features' callouts, by the cylindrical face each is on (#554).
+    #[serde(default)]
+    pub threaded: HashMap<cadrs_kernel::FaceName, HoleInfo>,
     /// A flat pattern view's bends (P3I.7).
     pub flat: Option<cadrs_drawing::flat_view::FlatData>,
     /// The pictures on the parts seen square-on (a derived board's layout, an Image feature),
@@ -90,6 +93,9 @@ impl ViewModel for ViewGeometry {
     }
     fn hole(&self, feature: &uuid::Uuid) -> Option<&HoleInfo> {
         self.holes.get(feature)
+    }
+    fn threaded(&self, face: &cadrs_kernel::FaceName) -> Option<&HoleInfo> {
+        self.threaded.get(face)
     }
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
         &self.hatch
@@ -165,7 +171,75 @@ pub fn hole_info(spec: &crate::hole::HoleSpec) -> HoleInfo {
                 spec.tapped_depth.value,
             )
         }),
+        external: false,
     }
+}
+
+/// The Thread features' callouts (#554), by the cylindrical face each is on: a thread on a
+/// Hole feature's hole adds to that hole's callout.
+pub fn thread_callouts(
+    parts: &[&Part],
+    features: &[Feature],
+) -> HashMap<cadrs_kernel::FaceName, HoleInfo> {
+    use crate::thread::ThreadEnd;
+    use cadrs_drawing::annotation::HoleEnd;
+    let mut out = HashMap::new();
+    for f in features {
+        let crate::document::FeatureKind::Thread(x) = &f.kind else {
+            continue;
+        };
+        let (Some(r), Some(label), Some(major)) = (&x.edge, x.designation(), x.major()) else {
+            continue;
+        };
+        // The picked part first: a hole through two parts names its wall the same in both.
+        let Some(crate::thread::ThreadedFace {
+            faces,
+            length: height,
+            external,
+        }) = parts
+            .iter()
+            .filter(|p| p.id == r.part)
+            .chain(parts.iter().filter(|p| p.id != r.part))
+            .find_map(|p| crate::thread::threaded_face(&p.solid, r))
+        else {
+            continue;
+        };
+        let Some(face) = faces.first().copied() else {
+            continue;
+        };
+        let full = x.end == ThreadEnd::Full || x.length >= height - 1e-6;
+        let length = if full { height } else { x.length };
+        let hole = features
+            .iter()
+            .find(|h| h.id.0 == face.op)
+            .and_then(|h| h.hole())
+            .filter(|_| !external);
+        let info = match hole {
+            Some(h) => {
+                let mut info = hole_info(&h.spec);
+                if !(full && info.end == HoleEnd::Through) {
+                    info.end = HoleEnd::Blind;
+                }
+                info.thread = Some((label, length));
+                info
+            }
+            None => HoleInfo {
+                diameter: major,
+                end: if full && external {
+                    HoleEnd::Through
+                } else {
+                    HoleEnd::Blind
+                },
+                depth: length,
+                cbore: None,
+                csink: None,
+                thread: Some((label, length)),
+                external,
+            },
+        };
+        out.extend(faces.into_iter().map(|f| (f, info.clone())));
+    }
+    out
 }
 
 /// The model data of `parts` and `features` a view's annotations read.

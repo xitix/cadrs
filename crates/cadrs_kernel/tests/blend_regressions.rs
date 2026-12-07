@@ -3196,3 +3196,206 @@ fn a_drums_rim_chamfered_in_closed_form() {
     let out = k.chamfer_with(b, &[rim], &opts).unwrap().first().unwrap();
     check(&k, out, whole - ring(1.0, 3f64.sqrt()));
 }
+
+/// A knife edge: a plane tangent to a cylinder cut into the solid (a user's document, Fillet 2),
+/// where the material between them thins to nothing. The faces' tangent lines never part there,
+/// so the ball's contacts come from the exact surfaces: the ball (6.82 mm) rolls where the sliver
+/// is as thick as it is wide, 2·√(R·r) along the plane, and rounds the tip off. Either of the
+/// two knife edges (on the cylinder's two sides) gives one round and one face more. The area the
+/// round takes off, between the plane, the cylinder and the ball's arc, is worked out apart
+/// (95.186 mm² along the 35.61 mm prism); a chamfer of such an edge builds too.
+#[test]
+fn knife_edge_fillet_rounds_the_tip_off() {
+    for edge in [3, 11] {
+        let mut k = NativeKernel::new();
+        let b = k.insert(bodyio::read(include_bytes!("data/docs/knife_edge_prism.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.82))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty());
+        assert_eq!(k.get(out).unwrap().faces.len(), faces + 1, "edge {edge}");
+        let removed = v0 - k.mass_properties(out).unwrap().volume;
+        assert!(
+            (removed - 95.186 * 35.61).abs() < 1.0,
+            "edge {edge}: {removed}"
+        );
+
+        let chamfered = k
+            .chamfer(b, &[EdgeId(edge)], ChamferSpec::EqualDistance(5.0))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(chamfered).unwrap().check().is_empty());
+        assert_eq!(
+            k.get(chamfered).unwrap().faces.len(),
+            faces + 1,
+            "edge {edge}"
+        );
+        let cut = v0 - k.mass_properties(chamfered).unwrap().volume;
+        assert!((10.0..30.0).contains(&cut), "edge {edge}: {cut}");
+    }
+}
+
+/// A bowl (a shell between two spheres) with four slots cut through its wall, from a Document's
+/// Fillet. Each slot's floor is a thin cone and meets its two walls in concave edges across the
+/// wall's thickness, from the inner sphere to the outer one at a slant: a fillet there fills the
+/// corner (r²(1 − π/4) = 9.58 mm² of section along the 11.8 mm edge, a little less here where
+/// the slanted spheres end it) and ends on both spheres. Two things went wrong. The rail found
+/// where it leaves its wall was one of two balls of the wall's plane and the cone's that touch
+/// both, on the cone's other branch, so the strip was thought to leave and come back and the
+/// local fillet gave up; the blend tool then cut its tool square to the edge at its ends, and the
+/// result, valid, held a fin past the outer sphere and a gap by the inner one (121 mm³ more than
+/// the wall holds). And where the slot's wall lies in a plane through the bowl's axis (the
+/// sphere's seam), the end on the inner sphere is round the seam's vertex: the face grown over
+/// the corner lost the seam's detour.
+#[test]
+fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
+    // The slot floor's edges: each slot's two.
+    let edges = [42, 43, 48, 50, 53, 54, 57, 39];
+    let mut gains = Vec::new();
+    for edge in edges {
+        let mut k = NativeKernel::new();
+        let b =
+            k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.68))
+            .unwrap_or_else(|e| panic!("edge {edge}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edge {edge}");
+        assert_eq!(result.faces.len(), faces + 1, "edge {edge}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        // The corner's section along the edge, at most (the slanted ends take some of it).
+        let section = 6.68_f64.powi(2) * (1.0 - std::f64::consts::FRAC_PI_4);
+        assert!(
+            (0.9 * section * 11.811..section * 11.811).contains(&gain),
+            "edge {edge}: {gain}"
+        );
+        gains.push(gain);
+    }
+    // The slots are alike: so are their fillets.
+    assert!(
+        gains.iter().all(|g| (g - gains[0]).abs() < 1e-3 * gains[0]),
+        "{gains:?}"
+    );
+}
+
+/// A plate 8 mm thick with a drum r 23.5 standing on it (half of one, cut at x = 0) and a tube
+/// r 10.5 leaning against the drum at about 25°, fused: the drum's foot on the plate and the
+/// tube's, both concave, meet at the vertex where the valley between tube and drum reaches the
+/// plate, and the tube's foot ends 1.9 mm from the plate's side. The body and the two feet.
+fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let block = |min: [f64; 3], max: [f64; 3]| Primitive::Box {
+        min: Point3::from(min),
+        max: Point3::from(max),
+    };
+    let plate = add(block([0.0, 0.0, -22.5], [42.0, 8.0, 22.5]));
+    let drum = add(Primitive::Cylinder {
+        base: Point3::origin(),
+        axis: Vector3::y_axis(),
+        radius: 23.5,
+        height: 45.0,
+    });
+    let axis = Unit::new_normalize(Vector3::new(0.4226, 0.8619, 0.2801));
+    let tube = add(Primitive::Cylinder {
+        base: Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner(),
+        axis,
+        radius: 10.5,
+        height: 70.0,
+    });
+    let back = add(block([-60.0, -60.0, -60.0], [0.0, 80.0, 60.0]));
+    let below = add(block([-60.0, -60.0, -60.0], [80.0, 0.0, 60.0]));
+    let all = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let b = k
+        .boolean(BoolOp::Subtract, all, &[back, below])
+        .unwrap()
+        .bodies[0];
+    let feet = edges_near(k, b, &[[21.77, 8.0, -8.85], [17.85, 8.0, 17.77]]);
+    (b, feet[0], feet[1])
+}
+
+/// A boss (a tilted tube) standing on a plate against a drum rising from it (as in a user's
+/// part): the drum's foot and the tube's meet at an angle at the vertex where the valley
+/// between them reaches the plate, and both are concave.
+/// The two fillets' rails on the plate cross past the vertex on the tube's strip run on, and the
+/// mitre goes on the same way, up to the valley within a radius or so of the vertex. It was
+/// followed back along the tube's strip instead, where the two strips stay almost parallel
+/// (the tube hugs the drum for 15 mm), to a far end by the next corner, off the face beyond:
+/// "a mitre's end outside the face beyond", or a set-back corner patch where that failed
+/// differently. Each fillet alone adds one face (and about r²(1 − π/4) a millimetre of edge,
+/// more along the tube's slant); together, the corner mitred adds no face of its own.
+#[test]
+fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
+    let mut k = NativeKernel::new();
+    let (b, drum_foot, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let faces = k.get(b).unwrap().faces.len();
+    let mut fillet = |edges: &[EdgeId], r: f64| {
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, edges, &spec)
+            .unwrap_or_else(|e| panic!("edges {edges:?}, r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edges {edges:?}, r {r}");
+        (
+            result.faces.len() as isize - faces as isize,
+            k.mass_properties(out).unwrap().volume - v0,
+        )
+    };
+    for r in [0.5, 1.0, 2.0, 3.0, 3.5, 4.0] {
+        let (_, drum) = fillet(&[drum_foot], r);
+        let (added_tube, tube) = fillet(&[tube_foot], r);
+        assert_eq!(added_tube, 1, "r {r}");
+        let (added, gain) = fillet(&[tube_foot, drum_foot], r);
+        assert_eq!(added, 2, "r {r}");
+        // The strips overlap a little round the corner: the mitre takes the sum less that.
+        assert!(
+            (0.9 * (drum + tube)..drum + tube).contains(&gain),
+            "r {r}: {gain} of {drum} + {tube}"
+        );
+    }
+}
+
+/// The same tube's fillet alone runs off the plate's side wall (the plate is 1.9 mm wide beside
+/// the tube's end by the drum): its plate rail leaves across the plate's edge, and the plane of
+/// the wall cuts the strip lengthwise from there to the drum. The cut on the drum goes inside its
+/// face down to the wall's line, and the cut on the wall (the plane run up past the plate's
+/// edge) is a curve that turns back across the strip, not one the section's fractions run along.
+/// Radii past the 1.4 mm where the rail leaves the plate (up to 4: the cut at 5 meets the tube's
+/// wall first) gain about the 10.5 mm³ a mm² of the radius the smaller ones do, a little more as
+/// the pocket by the drum fills.
+#[test]
+fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
+    for r in [2.0, 3.0, 4.0] {
+        let mut k = NativeKernel::new();
+        let (b, _, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, &[tube_foot], &spec)
+            .unwrap_or_else(|e| panic!("r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "r {r}");
+        assert_eq!(result.faces.len(), faces + 1, "r {r}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
+    }
+}

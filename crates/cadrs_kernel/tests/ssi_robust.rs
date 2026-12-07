@@ -654,3 +654,58 @@ fn partly_coincident_region_boundary() {
         assert!(p.z.abs() < 1e-5, "the parting line off b: {p:?}");
     }
 }
+
+/// A sketch's ellipse drawn as rational arcs (centre (`cx`, 0), semi-axes `a` and `b`), extruded
+/// along z: the wall's signed distance is exact there, and a circle that dips into it between two
+/// samples is still met twice. The circle's radius is 10 (its samples about 1 mm apart) and the
+/// ellipse's end, at x = 10, pokes 4 µm out of it over 0.4 mm.
+#[test]
+fn circle_dipping_into_an_extruded_spline_ellipse_between_samples() {
+    use cadrs_kernel::native::curve::Curve;
+    use std::f64::consts::FRAC_1_SQRT_2 as W;
+
+    let (a, b) = (10.0, 6.0);
+    let corners = [
+        (a, 0.0, 1.0),
+        (a, b, W),
+        (0.0, b, 1.0),
+        (-a, b, W),
+        (-a, 0.0, 1.0),
+        (-a, -b, W),
+        (0.0, -b, 1.0),
+        (a, -b, W),
+        (a, 0.0, 1.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
+    let poles: Vec<_> = corners
+        .iter()
+        .map(|&(x, y, _)| nalgebra::Point2::new(x, y))
+        .collect();
+    let weights: Vec<f64> = corners.iter().map(|c| c.2).collect();
+    let profile = cadrs_kernel::spline_nurbs(2, &knots, &poles, &weights).unwrap();
+    let wall = Surface::Extrusion {
+        c: Curve::Nurbs(Arc::new(profile)),
+        d: V3::z(),
+    };
+
+    // Its start turned so that the dip falls between two samples, none of them in it (the circle
+    // is sampled every π/32): the rim's closest point to the wall at 5.4 samples.
+    let turn = -5.4 * PI / 32.0;
+    let rim = Curve::Circle {
+        c: P3::new(-0.004, 0.0, 5.0),
+        x: V3::new(turn.cos(), turn.sin(), 0.0),
+        y: V3::new(-turn.sin(), turn.cos(), 0.0),
+        r: 10.0,
+    };
+    let ts = ssi::curve_surface(&rim, 0.0, TAU, &wall);
+    assert_eq!(ts.len(), 2, "{ts:?}");
+    // The crossings are 0.4 mm apart along the circle, about the end of the ellipse's major axis
+    // (at y = ±√(0.004 / (1/7.2 − 1/20)) ≈ ±0.21: 7.2 and 20 are twice the ellipse's radius of
+    // curvature there, 3.6, and the circle's).
+    let (p, q) = (rim.point(ts[0]), rim.point(ts[1]));
+    assert!(
+        (p.y.abs() - 0.21).abs() < 0.01 && (q.y.abs() - 0.21).abs() < 0.01,
+        "{p:?} {q:?}"
+    );
+    assert!(p.y * q.y < 0.0);
+}

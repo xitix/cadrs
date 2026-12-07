@@ -79,6 +79,9 @@ Usage:
   cadrs [--data-dir <dir>] [--open] <file>
       Runs the app with a file: a native document (an export, or a document.ron) imported into
       the library and open, or a model (STEP, IGES, BREP, STL, GLB) imported into a new document.
+  cadrs [--data-dir <dir>] <link>
+      Runs the app with a public document's link (https://cadrs.net/app/?o=…&d=…): the document
+      opens read-only once it is found.
   cadrs --list-documents [--data-dir <dir>] [--trash]
       Lists the stored documents, newest first: id, last modified (UTC), name.
   cadrs --document <name or id> --check [--data-dir <dir>] [--part-studio <name>] [--sketch <name>]
@@ -215,7 +218,18 @@ fn main() -> AppExit {
     }
     // `--quick-start`: into the document modified last (or a new one), not the documents page.
     let quick_start = args.iter().any(|a| a == "--quick-start");
-    let args: Vec<String> = args.into_iter().filter(|a| a != "--quick-start").collect();
+    let mut args: Vec<String> = args.into_iter().filter(|a| a != "--quick-start").collect();
+    // A public document's link: the page's address, given to the app.
+    let link = match args.iter().position(|a| a.contains("://")) {
+        Some(i) => match args.remove(i).parse::<cadrs_net::link::PublicLink>() {
+            Ok(link) => Some(link),
+            Err(why) => {
+                eprintln!("{why}\ncadrs --help lists every option.");
+                return AppExit::from_code(2);
+            }
+        },
+        None => None,
+    };
     let mut opts = match HarnessOptions::from_args(args) {
         Ok(o) => o,
         Err(e) => {
@@ -238,6 +252,14 @@ fn main() -> AppExit {
     let data_dir = opts.resolved_data_dir_for(scenario.as_ref());
     let scripted = scenario.is_some();
     let mut app = App::new();
+    // Ctrl+C, SIGTERM and SIGHUP close the app as its window does (and are not taken for
+    // crashes, `cadrs_app::crash`). Bevy's own handler is only installed when the signals are
+    // as the system starts them: one started in the background (`&`, `nohup`, some launchers)
+    // has SIGINT ignored, so it had none, and a `kill` ended it on the spot.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = ctrlc::set_handler(bevy::app::TerminalCtrlCHandlerPlugin::gracefully_exit) {
+        eprintln!("cannot handle Ctrl+C and SIGTERM: {e}");
+    }
     // The frame panel's CPU times: every system's and schedule's tracing span, added up. They
     // cost about a fifth of a frame, so only when wanted: the user's preference (a scenario's
     // own setting). Systems make their spans as they're added, so it's decided before the plugins.
@@ -252,12 +274,16 @@ fn main() -> AppExit {
         cfg!(feature = "profiler"),
         profile_cpu,
     ));
+    stop_on_signals();
     // A person's runs keep a log file and crash reports (issue #319, `cadrs_app::crash`): made
     // before the log plugin, which writes the log there too.
     let crash_session = (!scripted && !opts.headless)
         .then(|| data_dir.clone().or_else(Store::default_root))
         .flatten()
         .and_then(|root| cadrs_app::crash::start(&root, &mut app));
+    if let Some(session) = &crash_session {
+        opts.backends = session.backends();
+    }
     app.add_plugins(
         cadrs_harness::default_plugins(&opts).set(bevy::log::LogPlugin {
             filter: cadrs_app::log_filter(),
@@ -268,11 +294,16 @@ fn main() -> AppExit {
     if let Some(path) = &opts.open {
         if !path.is_file() {
             eprintln!("cannot open {}: no such file", path.display());
+            if crash_session.is_some() {
+                cadrs_app::crash::clean_exit();
+            }
             return AppExit::from_code(2);
         }
         app.insert_resource(OpenAtStart(path.clone()));
     }
-    if quick_start && scenario.is_none() {
+    if let Some(link) = link {
+        app.insert_resource(cadrs_app::collab::public::OpenLink::new(link));
+    } else if quick_start && scenario.is_none() {
         app.insert_resource(cadrs_app::QuickStart);
     }
     if let Some(s) = &scenario {
@@ -294,6 +325,11 @@ fn main() -> AppExit {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| opts.resolved_out_dir().join("libraries"))
     });
+    // Their machines likewise: a run of its own keeps them in its output folder.
+    let user_machines = match std::env::var_os("CADRS_USER_MACHINES").filter(|d| !d.is_empty()) {
+        None if scripted || opts.headless => Some(opts.resolved_out_dir().join("machines")),
+        _ => cadrs_app::user_machines::default_dir(),
+    };
     if !scripted && !opts.headless {
         // Only a person's own runs ask GitHub for a newer release and the star count.
         app.insert_resource(cadrs_app::update::CheckForUpdates)
@@ -369,6 +405,9 @@ fn main() -> AppExit {
     if let Some(dir) = user_libraries {
         app.insert_resource(cadrs_app_eda::UserLibraries::load(Some(dir)));
     }
+    for e in cadrs_app::user_machines::set_dir(user_machines) {
+        eprintln!("user machines: {e}");
+    }
     if scripted {
         let user = UserProfile {
             id: "user".into(),
@@ -384,6 +423,10 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
         // Wait for every rebuild, so screenshots never show parts from before an edit.
+        // (Its steps click the toolbar's tools: all of them shown, as icons.)
+        app.insert_resource(cadrs_app::preferences_ui::RunToolbarStyle(
+            cadrs_core::preferences::ToolbarStyle::Buttons,
+        ));
         app.insert_resource(AppClock::fixed(SCENARIO_NOW))
             .insert_resource(user)
             .insert_resource(cadrs_app::parts::RebuildBudget(None));
@@ -496,6 +539,36 @@ fn share_view_mapping(
     });
     if out.0 != want {
         out.0 = want;
+    }
+}
+
+/// A `kill`, a logout or Ctrl+C closes the app as its window's ✕ does, so the next start
+/// doesn't take it for a crash (`cadrs_app::crash`).
+///
+/// Bevy asks for the same handler itself, but only where none of the three signals is
+/// already ignored or handled: started under `nohup` (which ignores SIGHUP), or by a launcher
+/// that does, it got none, and SIGTERM killed the app outright. This one is installed first
+/// and whatever was set before; a SIGHUP that was ignored stays ignored.
+#[cfg(not(target_arch = "wasm32"))]
+fn stop_on_signals() {
+    // SAFETY: `signal` with `SIG_IGN`, at start, before any other thread handles signals.
+    #[cfg(unix)]
+    let hup_ignored = unsafe {
+        let old = libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        if old != libc::SIG_IGN && old != libc::SIG_ERR {
+            libc::signal(libc::SIGHUP, old);
+        }
+        old == libc::SIG_IGN
+    };
+    if let Err(e) = ctrlc::set_handler(bevy::app::TerminalCtrlCHandlerPlugin::gracefully_exit) {
+        eprintln!("cannot close cleanly on a signal: {e}");
+    }
+    #[cfg(unix)]
+    if hup_ignored {
+        // SAFETY: as above.
+        unsafe {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        }
     }
 }
 

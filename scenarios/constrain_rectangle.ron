@@ -6,7 +6,8 @@
 // first: Shift+J with nothing selected keeps the Fix tool active, and clicking the free corner
 // fixes it: every degree of freedom is gone and the rectangle is black. Clicking a glyph
 // selects it (it and its geometry turn yellow); Delete removes the constraint (the rectangle
-// turns partly blue again) and Ctrl+Z brings it back.
+// turns partly blue again) and Ctrl+Z brings it back. The dialog's status line counts the
+// degrees of freedom down to "Fully defined" on the way (#538).
 Scenario(
     start: Some("document"),
     steps: [
@@ -23,6 +24,7 @@ Scenario(
         MoveWorld(90, -40),
         Wait(2),
         Screenshot("01-rectangle-away-from-origin-blue"),
+        ExpectText("sketch-status", "Under defined: 4 degrees of freedom"),
         Click(world(20, 15)),
         Click(world(0, 0)),
         MoveWorld(90, -40),
@@ -35,6 +37,7 @@ Scenario(
         MoveWorld(90, -40),
         Wait(2),
         Screenshot("03-coincident-edges-on-axes-black"),
+        ExpectText("sketch-status", "Under defined: 2 degrees of freedom"),
         Click(world(60, 20)),
         Click(world(30, 40)),
         Screenshot("04-two-edges-selected"),
@@ -42,6 +45,7 @@ Scenario(
         MoveWorld(90, -40),
         Wait(2),
         Screenshot("05-equal-edges-square"),
+        ExpectText("sketch-status", "Under defined: 1 degree of freedom"),
         Key("Shift+J"),
         MoveWorld(50, 50),
         Wait(2),
@@ -51,6 +55,7 @@ Scenario(
         MoveWorld(90, -40),
         Wait(2),
         Screenshot("07-fixed-fully-constrained-black"),
+        ExpectText("sketch-status", "Fully defined"),
         Hover(world(39.5, 56)),
         Wait(2),
         Screenshot("08-hover-glyph-highlights-geometry"),

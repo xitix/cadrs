@@ -11,7 +11,9 @@
 //!   decides what to do (usually despawn the box and open the next one).
 //! - A **passive** box ([`QuickDim::passive`], the line tool's length box) opens without
 //!   keyboard focus, so the tool's keys keep working while it shows; the owner calls
-//!   [`start_typing`] when a digit is typed, which focuses it with that digit.
+//!   [`start_typing`] when a digit is typed, which focuses it with that digit. A touch screen
+//!   has no digit to type before its keyboard is up: there a tap on the box starts the edit,
+//!   with the value selected ([`passive_boxes_take_taps`], issue #545).
 //!
 //! The owner positions the box: its node is absolutely positioned; set `left`/`top`.
 
@@ -35,7 +37,13 @@ pub struct QuickDimPlugin;
 impl Plugin for QuickDimPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_key)
-            .add_systems(PostUpdate, style_boxes.before(bevy::ui::UiSystems::Prepare));
+            .add_observer(on_box_pressed)
+            .add_systems(
+                PostUpdate,
+                (passive_boxes_take_taps, style_boxes)
+                    .chain()
+                    .before(bevy::ui::UiSystems::Prepare),
+            );
     }
 }
 
@@ -63,6 +71,8 @@ pub struct QuickDimBox {
     unit: String,
     /// True once the user has typed.
     pub editing: bool,
+    /// It opened without the keyboard's focus ([`QuickDim::passive`]).
+    passive: bool,
     colors: Colors,
 }
 
@@ -134,6 +144,7 @@ impl QuickDim {
                 initial: self.value,
                 unit: self.unit,
                 editing: false,
+                passive,
                 colors,
             },
             Node {
@@ -200,6 +211,76 @@ pub fn start_typing(world: &mut World, quick_dim: Entity, text: &str) {
     if let Some(mut t) = world.get_mut::<EditableText>(field) {
         t.queue_edit(TextEdit::SelectAll);
         t.queue_edit(TextEdit::Insert(text.to_string().into()));
+    }
+    if let Some(mut b) = world.get_mut::<QuickDimBox>(quick_dim) {
+        b.editing = true;
+    }
+    if let Some(mut focus) = world.get_resource_mut::<InputFocus>() {
+        focus.set(field, FocusCause::Pressed);
+    }
+}
+
+/// A passive box lets a mouse's clicks through to the drawing under it; a finger's tap it
+/// takes ([`on_box_pressed`]).
+fn passive_boxes_take_taps(
+    finger: Option<Res<crate::gesture::FingerPointer>>,
+    new: Query<(), Added<QuickDimBox>>,
+    boxes: Query<(Entity, &QuickDimBox, &Children)>,
+    mut pickables: Query<&mut Pickable>,
+) {
+    let Some(finger) = finger else {
+        return;
+    };
+    if !finger.is_changed() && new.is_empty() {
+        return;
+    }
+    for (e, b, children) in &boxes {
+        if !b.passive || b.editing {
+            continue;
+        }
+        let want = pickable(!finger.0);
+        for e in std::iter::once(e).chain(children.iter()) {
+            if let Ok(mut p) = pickables.get_mut(e)
+                && *p != want
+            {
+                *p = want;
+            }
+        }
+    }
+}
+
+/// A press on a passive box that isn't being edited (a finger's: a mouse's goes through it)
+/// starts the edit with the value selected, so what is typed replaces it.
+fn on_box_pressed(
+    press: On<PointerPress>,
+    fields: Query<&ChildOf, With<QuickDimField>>,
+    boxes: Query<&QuickDimBox>,
+    mut commands: Commands,
+) {
+    let quick_dim = fields
+        .get(press.entity)
+        .map_or(press.entity, |parent| parent.parent());
+    if !boxes.get(quick_dim).is_ok_and(|b| b.passive && !b.editing) {
+        return;
+    }
+    commands.queue(move |world: &mut World| start_editing(world, quick_dim));
+}
+
+/// Focuses a passive box's field with its value selected, as a box that isn't passive opens.
+pub fn start_editing(world: &mut World, quick_dim: Entity) {
+    let field = world
+        .get::<Children>(quick_dim)
+        .and_then(|c| c.iter().find(|c| world.get::<QuickDimField>(*c).is_some()));
+    let Some(field) = field else {
+        return;
+    };
+    for e in [quick_dim, field] {
+        if let Some(mut p) = world.get_mut::<Pickable>(e) {
+            *p = Pickable::default();
+        }
+    }
+    if let Some(mut t) = world.get_mut::<EditableText>(field) {
+        t.queue_edit(TextEdit::SelectAll);
     }
     if let Some(mut b) = world.get_mut::<QuickDimBox>(quick_dim) {
         b.editing = true;
