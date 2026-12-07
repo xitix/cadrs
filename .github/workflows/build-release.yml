@@ -2,7 +2,7 @@ name: Build and release the web bundle
 
 on:
   push:
-    branches: [main, xitix-upstream-20261126]
+    branches: [main, 'xitix-*']
   workflow_dispatch:
 
 permissions:
@@ -17,6 +17,11 @@ jobs:
     name: Build cadrs-web
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      # The make3d wrapper forces WebGL2 (see tools/web/index.html). Do not spend a second
+      # wasm link on the WebGPU bundle, and do not build the phone bundle: nobody edits CADRS
+      # on a phone; the platform is a desktop viewer/editor.
+      CADRS_WEB_ONLY: webgl2
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,18 +57,42 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
-      - name: Build the browser bundle
+      - name: Build the WebGL2 browser bundle
         env:
           CARGO_BUILD_JOBS: "2"
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: |
           bash tools/web/build.sh target/web
           test -f target/web/index.html
-          test -f target/web/cadrs.js
-          test -f target/web/cadrs_bg.wasm.gz
+          test -f target/web/files.js
           test -f target/web/cadrs_gl.js
           test -f target/web/cadrs_gl_bg.wasm.gz
           test -f target/web/bundle.tar.gz
+          # Explicitly fail if a build switches back to the two-bundle default.
+          test ! -f target/web/cadrs_bg.wasm.gz
+
+      - name: Add the make3d viewer and VERSION.txt
+        run: |
+          if [ -f host/viewer.html ]; then
+            cp host/viewer.html target/web/viewer.html
+          fi
+          test -f target/web/viewer.html
+          version="$(awk '
+            /^\[workspace\.package\]/ { ws = 1; next }
+            /^\[/ { ws = 0 }
+            ws && /^[[:space:]]*version[[:space:]]*=/ {
+              line = $0; sub(/^[^"]*"/, "", line); sub(/".*$/, "", line); print line; exit
+            }' Cargo.toml)"
+          test -n "$version"
+          {
+            echo "Version: $version"
+            echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Source: GitHub ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+            echo "Branch: ${GITHUB_REF_NAME}"
+            echo "Commit: ${GITHUB_SHA:0:7}"
+            echo "Notes: make3d wrapper, WebGL2-only build (no WebGPU, no phone/mobile)"
+          } > target/web/VERSION.txt
+          echo "Bundle version: $version"
 
       - name: Archive and checksums
         run: |
@@ -79,7 +108,7 @@ jobs:
           gh release create "$TAG" \
             cadrs-web-bundle.tar.gz SHA256SUMS \
             --title "cadrs web $TAG" \
-            --notes "Automatic web build from ${GITHUB_SHA}."
+            --notes "Automatic make3d WebGL2 web build from ${GITHUB_SHA} (${GITHUB_REF_NAME})."
 
       - name: Move latest-web release
         env:
