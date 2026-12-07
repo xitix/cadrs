@@ -65,6 +65,7 @@ jobs:
           bash tools/web/build.sh target/web
           test -f target/web/index.html
           test -f target/web/files.js
+          test -f target/web/keyboard.js
           test -f target/web/cadrs_gl.js
           test -f target/web/cadrs_gl_bg.wasm.gz
           test -f target/web/bundle.tar.gz
@@ -96,7 +97,14 @@ jobs:
 
       - name: Archive and checksums
         run: |
-          tar -czf cadrs-web-bundle.tar.gz -C target/web .
+          # target/web is also Cargo's profile directory (`--profile web`), so it contains
+          # build/, examples/ and incremental/. Package only the browser files.
+          rm -rf cadrs-web-bundle
+          mkdir -p cadrs-web-bundle/snippets
+          cp target/web/index.html target/web/files.js target/web/keyboard.js              target/web/cadrs_gl.js target/web/cadrs_gl_bg.wasm.gz              target/web/cadrs.png target/web/bundle.tar.gz              target/web/viewer.html target/web/VERSION.txt cadrs-web-bundle/
+          cp -a target/web/snippets/. cadrs-web-bundle/snippets/
+          tar --format=ustar --owner=0 --group=0 --mtime=@0 --sort=name \
+            -czf cadrs-web-bundle.tar.gz -C cadrs-web-bundle .
           sha256sum cadrs-web-bundle.tar.gz > SHA256SUMS
           cat SHA256SUMS
 
